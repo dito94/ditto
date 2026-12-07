@@ -7,13 +7,34 @@ import Foundation
 enum DemoData {
     static func fill(usage: UsageModel, local: LocalUsageStore, sessions: SessionStore, settings: AppSettings) {
         settings.setLanguage(.en) // les captures publiées sont en anglais, comme le README
+        settings.setAvatar(.pokemonDitto)
+        settings.setClawdSide(.left)
+        let demoAgents = AgentChoice(claude: true, codex: false, antigravity: true)
+        settings.setAgents(demoAgents)
+        settings.setNotchBar("session,weekly")
+        usage.setAgents(demoAgents)
         usage.setDemo(UsageSnapshot(
             rows: [
                 UsageRow(id: "session", title: "Session", percent: 42, resetsAt: .now.addingTimeInterval(3 * 3600 + 12 * 60)),
-                UsageRow(id: "fable", title: "Fable", percent: 61, resetsAt: .now.addingTimeInterval(4 * 86400 + 9 * 3600)),
+                UsageRow(id: "weekly", title: "Weekly", percent: 18, resetsAt: .now.addingTimeInterval(4 * 86400 + 5 * 3600)),
             ],
             plan: "Max",
             fetchedAt: .now
+        ))
+        usage.setDemoAntigravity(AntigravityQuotaReading(
+            groups: [
+                AntigravityQuotaReading.Group(
+                    id: "gemini",
+                    name: "Gemini Models",
+                    shortName: "Gemini",
+                    description: "Gemini 4 Neon, Gemini 4 Carbon",
+                    buckets: [
+                        .init(id: "gemini-5h", window: "5h", remainingPercent: 74, resetsAt: .now.addingTimeInterval(4 * 3600 + 9 * 60)),
+                        .init(id: "gemini-weekly", window: "weekly", remainingPercent: 93, resetsAt: .now.addingTimeInterval(6 * 86400 + 23 * 3600)),
+                    ]
+                ),
+            ],
+            readAt: .now
         ))
         local.setDemo(stats())
         sessions.setDemo(demoSessions(), thread: demoThread())
@@ -61,7 +82,7 @@ enum DemoData {
         let periodTokens = days.reduce(0) { $0 + $1.totalTokens }
         let todayCost = days.last?.cost ?? 0
         let shares: [(name: String, share: Double, age: TimeInterval)] = [
-            ("clawdio", 0.46, 40), ("billing-api", 0.31, 6 * 60), ("infra", 0.17, 52 * 60), ("dotfiles", 0.06, 3 * 86400),
+            ("ditto", 0.46, 40), ("billing-api", 0.31, 6 * 60), ("infra", 0.17, 52 * 60), ("dotfiles", 0.06, 3 * 86400),
         ]
         let projects = shares.map { item -> ProjectTotal in
             var project = ProjectTotal(key: item.name, name: item.name)
@@ -75,11 +96,11 @@ enum DemoData {
     }
 
     private static func demoSessions() -> [AgentSession] {
-        let url = URL(fileURLWithPath: "/tmp/clawdio-demo.jsonl")
+        let url = URL(fileURLWithPath: "/tmp/ditto-demo.jsonl")
         return [
-            AgentSession(id: "demo-1", url: url, title: "Pixel art avatar for the notch", project: "clawdio",
+            AgentSession(id: "demo-1", url: url, title: "Promethee Pomodoro timer in notch", project: "ditto",
                          lastActivity: .now.addingTimeInterval(-40), state: .waitingReply, pendingTool: nil,
-                         snippet: "Done — the sprite sheet now covers every tool state."),
+                         snippet: "Done — the notch wing now tracks rounds and countdown."),
             AgentSession(id: "demo-2", url: url, title: "Checkout API rate limits", project: "billing-api",
                          lastActivity: .now.addingTimeInterval(-6 * 60), state: .working, pendingTool: "Read",
                          snippet: "Reading the middleware to find where the retry budget is spent."),
@@ -91,10 +112,10 @@ enum DemoData {
 
     private static func demoThread() -> [ChatMessage] {
         [
-            ChatMessage(id: 0, isUser: true, text: "Make the avatar react to the tool Claude is using."),
-            ChatMessage(id: 1, isUser: false, text: "The scanner already exposes the pending tool — I'll map each tool to an activity and draw one prop per activity."),
-            ChatMessage(id: 2, isUser: true, text: "Keep it calm, no flailing arms."),
-            ChatMessage(id: 3, isUser: false, text: "Done — the sprite sheet now covers every tool state."),
+            ChatMessage(id: 0, isUser: true, text: "Show the Pomodoro countdown and round dots in the notch wing."),
+            ChatMessage(id: 1, isUser: false, text: "I'll render compact round dots beside the MM:SS timer and keep tapping the wing bound to the Pomodoro view."),
+            ChatMessage(id: 2, isUser: true, text: "Nice — make the break phase switch to green too."),
+            ChatMessage(id: 3, isUser: false, text: "Done — the notch wing now tracks rounds and countdown."),
         ]
     }
 }

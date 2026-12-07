@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Génère docs/screenshot.png pour le README : la pastille et le panneau ouvert, avec des DONNÉES D'EXEMPLE
-# (DemoData) — aucun quota, coût ni titre de conversation réel. Nécessite Pillow.
+# Generates docs/screenshot.png and docs/pomodoro.png for README using sanitized DemoData
+# (never real quotas, costs, or conversation titles). Requires Pillow.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-WORK="$(mktemp -d -t clawdio-shot)"
+WORK="$(mktemp -d -t ditto-shot)"
 trap 'rm -rf "$WORK"' EXIT
 
 if [[ -z "${SDKROOT:-}" ]] && [[ "$(xcode-select -p 2>/dev/null)" == "/Library/Developer/CommandLineTools" ]] && [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
   export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
 fi
 swift build
-CLAWDIO_DEMO=1 "$(swift build --show-bin-path)/Ditto" --snapshot "$WORK" >/dev/null
+CLAWDIO_DEMO=1 CLAWDIO_NO_USAGE=1 "$(swift build --show-bin-path)/Ditto" --snapshot "$WORK" >/dev/null
 
 mkdir -p docs
 python3 - "$WORK" <<'PY'
@@ -19,19 +19,26 @@ import sys
 from PIL import Image
 
 work = sys.argv[1]
-pill = Image.open(f"{work}/demo-collapsed.png").convert("RGBA")
-panel = Image.open(f"{work}/demo-expanded.png").convert("RGBA")
 
-# La pastille est rendue sur toute la largeur de l'écran : on garde sa partie utile, centrée sur l'encoche.
-pill = pill.crop(pill.getbbox() or pill.size)
-scale = panel.width / pill.width
-pill = pill.resize((panel.width, max(1, round(pill.height * scale))), Image.LANCZOS)
+def compose(pill_name: str, panel_name: str, out_path: str) -> None:
+    pill = Image.open(f"{work}/{pill_name}.png").convert("RGBA")
+    panel = Image.open(f"{work}/{panel_name}.png").convert("RGBA")
+    bg = panel.getpixel((0, 0))
 
-gap = 40
-shot = Image.new("RGBA", (panel.width, pill.height + gap + panel.height), (24, 24, 27, 255))
-shot.alpha_composite(pill, (0, 0))
-shot.alpha_composite(panel, (0, pill.height + gap))
-shot.convert("RGB").resize((shot.width // 2, shot.height // 2), Image.LANCZOS).save("docs/screenshot.png")
+    if pill.width > panel.width:
+        scale = panel.width / pill.width
+        pill = pill.resize((panel.width, max(1, round(pill.height * scale))), Image.LANCZOS)
+
+    top_pad = 24
+    gap = 36
+    shot = Image.new("RGBA", (panel.width, top_pad + pill.height + gap + panel.height), bg)
+    pill_x = (panel.width - pill.width) // 2
+    shot.alpha_composite(pill, (pill_x, top_pad))
+    shot.alpha_composite(panel, (0, top_pad + pill.height + gap))
+    shot.convert("RGB").resize((shot.width // 2, shot.height // 2), Image.LANCZOS).save(out_path)
+
+compose("demo-collapsed", "demo-expanded", "docs/screenshot.png")
+compose("pomodoro-collapsed", "pomodoro-expanded-active", "docs/pomodoro.png")
 PY
 
-echo "OK → docs/screenshot.png"
+echo "OK → docs/screenshot.png, docs/pomodoro.png"

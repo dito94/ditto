@@ -11,11 +11,9 @@
 
 <p align="center">Your <strong>Claude Code</strong>, <strong>Antigravity (Gemini)</strong>, and <strong>Codex</strong> quotas, live agent activity, and a built-in Pomodoro timer — living cleanly inside the MacBook notch.</p>
 
-<p align="center"><img src="docs/avatar.png" width="720" alt="Mascot states in the notch"></p>
-
 <p align="center"><img src="docs/screenshot.png" width="460" alt="Ditto pill in the notch and expanded panel"></p>
 
-<p align="center"><sub>Screenshot with sample data.</sub></p>
+<p align="center"><sub>Screenshot with sample data — Ditto notch pill and expanded multi-agent panel.</sub></p>
 
 ---
 
@@ -56,6 +54,9 @@ Ditto includes a built-in, zero-dependency GitHub Releases updater ([`AppUpdater
 - **30-day analytics:** Stacked daily cost/token bar chart, per-project breakdown, and conversation history threads.
 
 ### 2. Promethee-Style Pomodoro Timer
+
+<p align="center"><img src="docs/pomodoro.png" width="460" alt="Ditto Pomodoro timer in the notch and expanded panel"></p>
+
 Click the **tomato icon** in the top toolbar of the expanded notch panel:
 - **Presets:** `25 min focus, 5 break`, `50 min focus, 10 break`, or `Set your own` (custom focus/break minutes and 1–8 rounds).
 - **Visual HUD:** Large `MM:SS` countdown, Pause/Stop controls, segmented round progress bar (white for focus, green for breaks, amber when paused), next-transition timestamp (`Break at HH:MM` / `Focus at HH:MM`), daily rounds & focus summary, and phase chimes + mascot speech bubbles.

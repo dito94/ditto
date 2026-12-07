@@ -12,13 +12,28 @@ enum Snapshot {
         Reveal.instant = true
         FontRegistry.registerBundledFonts()
         let settings = AppSettings()
+        let demo = ProcessInfo.processInfo.environment["CLAWDIO_DEMO"] != nil
+        let savedLanguage = settings.language
+        let savedAvatar = settings.avatar
+        let savedSide = settings.clawdSide
+        let savedAgents = settings.agents
+        let savedNotchBar = settings.notchBar
+        defer {
+            if demo {
+                settings.setLanguage(savedLanguage)
+                settings.setAvatar(savedAvatar)
+                settings.setClawdSide(savedSide)
+                settings.setAgents(savedAgents)
+                settings.setNotchBar(savedNotchBar)
+            }
+        }
 
         let usage = UsageModel()
         usage.setAgents(settings.agents)
         let local = LocalUsageStore()
         // CLAWDIO_NO_USAGE=1: no usage request (repeated captures would get the usage API to rate-limit you).
-        if ProcessInfo.processInfo.environment["CLAWDIO_NO_USAGE"] == nil { await usage.refresh() }
-        await local.refresh()
+        if !demo && ProcessInfo.processInfo.environment["CLAWDIO_NO_USAGE"] == nil { await usage.refresh() }
+        if !demo { await local.refresh() }
         print("quota:", usage.snapshot?.rows.map { "\($0.title)=\($0.percent)" } ?? [], "error:", usage.error?.errorDescription ?? "none")
         if let stats = local.stats {
             print("30 j: coût \(Fmt.dollars(stats.periodCost)), tokens \(Fmt.tokens(Double(stats.periodTokens)))")
@@ -37,7 +52,6 @@ enum Snapshot {
 
         let sessions = SessionStore()
         // Captures publiées (README) : données d'exemple, jamais les vraies (voir scripts/make-screenshot.sh).
-        let demo = ProcessInfo.processInfo.environment["CLAWDIO_DEMO"] != nil
         if demo {
             DemoData.fill(usage: usage, local: local, sessions: sessions, settings: settings)
         } else {
@@ -147,7 +161,7 @@ enum Snapshot {
         }
 
         await writeBirthFrames(usage: usage, local: local, sessions: sessions, settings: settings, state: state, to: outputDirectory)
-        writePomodoroShots(usage: usage, local: local, sessions: sessions, settings: settings, geometry: snapshotGeometry, to: outputDirectory)
+        writePomodoroShots(usage: usage, local: local, sessions: sessions, settings: settings, geometry: snapshotGeometry, demo: demo, to: outputDirectory)
         writeAntigravityShot(local: local, sessions: sessions, settings: settings, geometry: snapshotGeometry, to: outputDirectory)
 
         if demo { print("captures de démo écrites"); return }
@@ -738,15 +752,17 @@ enum Snapshot {
         sessions: SessionStore,
         settings: AppSettings,
         geometry: NotchGeometry,
+        demo: Bool = false,
         to outputDirectory: String
     ) {
         let store = PomodoroStore(persist: false)
         let refNow = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 13, minute: 25, second: 9)) ?? .now
+        let bg: Color = demo ? Color(red: 0.094, green: 0.094, blue: 0.106) : Color(white: 0.35)
 
         func save(_ view: some View, name: String, width: CGFloat, height: CGFloat, scale: CGFloat = 2) {
             let content = view
                 .frame(width: width, height: height, alignment: .top)
-                .background(Color(white: 0.35))
+                .background(bg)
             let renderer = ImageRenderer(content: content)
             renderer.scale = scale
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
@@ -777,7 +793,8 @@ enum Snapshot {
             NotchRootView(usage: usage, local: local, sessions: sessions, settings: settings, state: expandedState, pomodoro: store),
             name: "pomodoro-expanded-active",
             width: expSize.width + 40,
-            height: expSize.height + 20
+            height: expSize.height + 20,
+            scale: demo ? 3 : 2
         )
 
         // 2. Expanded with preset dropdown open (rendered inside full expanded page frame)
@@ -899,16 +916,6 @@ enum Snapshot {
                     buckets: [
                         .init(id: "gemini-5h", window: "5h", remainingPercent: 74, resetsAt: .now.addingTimeInterval(4 * 3600 + 9 * 60)),
                         .init(id: "gemini-weekly", window: "weekly", remainingPercent: 93, resetsAt: .now.addingTimeInterval(6 * 86400 + 23 * 3600)),
-                    ]
-                ),
-                AntigravityQuotaReading.Group(
-                    id: "3p",
-                    name: "Claude and GPT models",
-                    shortName: "AGY 3P",
-                    description: "Claude Opus 5.5, Claude Sonnet 5.5",
-                    buckets: [
-                        .init(id: "3p-5h", window: "5h", remainingPercent: 85, resetsAt: .now.addingTimeInterval(2 * 3600 + 40 * 60)),
-                        .init(id: "3p-weekly", window: "weekly", remainingPercent: 96, resetsAt: .now.addingTimeInterval(5 * 86400 + 11 * 3600)),
                     ]
                 ),
             ],
