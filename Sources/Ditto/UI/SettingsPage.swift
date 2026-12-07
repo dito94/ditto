@@ -659,4 +659,124 @@ struct SettingsPage: View {
         }
         .frame(height: 24)
     }
+
+    #if DEBUG
+    /// Compact Ditto card showcasing the live Extra Brightness & Ping Guard controls plus the quick-toggle footer bar.
+    var extrasShowcase: some View {
+        let boost = ExtraBrightness.shared
+        let guardian = AWDLGuard.shared
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t(.brightnessToggle)).font(.system(size: 12))
+                            Text(brightnessDetail)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.5))
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                        snapshotSwitch(isOn: boost.enabled, tint: ExtraBrightness.tint)
+                    }
+                    if boost.enabled {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sun.min")
+                            snapshotSlider(fraction: CGFloat((boost.strength - 0.1) / 0.9), tint: ExtraBrightness.tint)
+                            Image(systemName: "sun.max.fill")
+                            Text(Self.times(1 + (ExtraBrightness.maxBoost - 1) * boost.strength, locale: t.locale))
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .frame(width: 30, alignment: .trailing)
+                        }
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+
+                Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t(.awdlTitle)).font(.system(size: 12))
+                        Text(awdlDetail)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    snapshotSwitch(isOn: guardian.enabled, tint: AWDLGuard.tint)
+                }
+            }
+            .padding(14)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(.white.opacity(0.10), lineWidth: 1)
+            )
+
+            HStack(spacing: 4) {
+                Text("Max · updated just now")
+                Spacer()
+                Image(systemName: boost.enabled ? "sun.max.fill" : "sun.max")
+                    .foregroundStyle(boost.enabled ? AnyShapeStyle(ExtraBrightness.tint) : AnyShapeStyle(.white.opacity(0.45)))
+                    .frame(width: 20, height: 18)
+                Image(systemName: guardian.enabled ? "gamecontroller.fill" : "gamecontroller")
+                    .foregroundStyle(guardian.enabled ? AnyShapeStyle(AWDLGuard.tint) : AnyShapeStyle(.white.opacity(0.45)))
+                    .frame(width: 20, height: 18)
+                Image(systemName: "speaker.wave.2.fill")
+                    .frame(width: 20, height: 18)
+                Text(t(.quit))
+                    .padding(.leading, 4)
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.white.opacity(0.45))
+            .padding(.horizontal, 4)
+        }
+        .padding(.horizontal, ExpandedLayout.horizontalPadding)
+        .padding(.vertical, 18)
+        .frame(width: NotchGeometry.expandedWidth)
+        .background(Color.black, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(.white.opacity(0.12), lineWidth: 1)
+        )
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
+    }
+
+    private func snapshotSwitch(isOn: Bool, tint: Color) -> some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isOn ? tint : .white.opacity(0.18))
+            Circle()
+                .fill(.white)
+                .frame(width: 12, height: 12)
+                .padding(2)
+        }
+        .frame(width: 28, height: 16)
+    }
+
+    private func snapshotSlider(fraction: CGFloat, tint: Color) -> some View {
+        let clamped = max(0, min(1, fraction))
+        return GeometryReader { geo in
+            let travel = max(0, geo.size.width - 12)
+            let fillWidth = max(4, 6 + travel * clamped)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.16))
+                    .frame(height: 4)
+                Capsule()
+                    .fill(tint)
+                    .frame(width: fillWidth, height: 4)
+                Circle()
+                    .fill(.white)
+                    .frame(width: 12, height: 12)
+                    .shadow(color: .black.opacity(0.35), radius: 1.5, y: 0.5)
+                    .offset(x: travel * clamped)
+            }
+            .frame(height: geo.size.height)
+        }
+        .frame(height: 14)
+    }
+    #endif
 }

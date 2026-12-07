@@ -283,3 +283,30 @@ final class AWDLGuard {
         return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
     }
 }
+
+#if DEBUG
+extension AWDLGuard {
+    /// Sets in-memory `@Observable` preview state only (never writes control files, starts the helper, or mutates UserDefaults).
+    /// Returns a closure that restores the previous in-memory values.
+    @discardableResult
+    func setDemoSnapshot(enabled: Bool, supported: Bool = true, blocked: Bool = true) -> () -> Void {
+        let prevEnabled = self.enabled
+        let prevSupported = self.supported
+        let prevBlocked = self.blocked
+        let prevInstalling = self.installing
+        let prevFailed = self.installFailed
+        self.enabled = enabled
+        self.supported = supported
+        self.blocked = blocked
+        self.installing = false
+        self.installFailed = false
+        return {
+            self.enabled = prevEnabled
+            self.supported = prevSupported
+            self.blocked = prevBlocked
+            self.installing = prevInstalling
+            self.installFailed = prevFailed
+        }
+    }
+}
+#endif

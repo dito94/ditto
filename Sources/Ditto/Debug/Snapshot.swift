@@ -162,6 +162,7 @@ enum Snapshot {
 
         await writeBirthFrames(usage: usage, local: local, sessions: sessions, settings: settings, state: state, to: outputDirectory)
         writePomodoroShots(usage: usage, local: local, sessions: sessions, settings: settings, geometry: snapshotGeometry, demo: demo, to: outputDirectory)
+        if demo { writeExtrasShot(settings: settings, sessions: sessions, usage: usage, to: outputDirectory) }
         writeAntigravityShot(local: local, sessions: sessions, settings: settings, geometry: snapshotGeometry, to: outputDirectory)
 
         if demo { print("captures de démo écrites"); return }
@@ -887,7 +888,35 @@ enum Snapshot {
         )
     }
 
-    /// Expanded stats snapshot showing Claude 5h/7d alongside Antigravity's Gemini & Claude/GPT remaining quotas.
+    /// Extra Brightness + Ping Guard showcase card rendered on the matching dark canvas (`demo-extras.png`).
+    private static func writeExtrasShot(
+        settings: AppSettings,
+        sessions: SessionStore,
+        usage: UsageModel,
+        to outputDirectory: String
+    ) {
+        let restoreBrightness = ExtraBrightness.shared.setDemoSnapshot(enabled: true, strength: 0.8, appliedBoost: 1.8, supported: true)
+        let restoreAWDL = AWDLGuard.shared.setDemoSnapshot(enabled: true, supported: true, blocked: true)
+        defer {
+            restoreBrightness()
+            restoreAWDL()
+        }
+
+        let card = SettingsPage(settings: settings, sessions: sessions, usage: usage)
+            .extrasShowcase
+            .environment(\.t, settings.t)
+            .padding(20)
+            .background(Color(red: 0.094, green: 0.094, blue: 0.106))
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: "\(outputDirectory)/demo-extras.png"))
+            print("écrit demo-extras")
+        }
+    }
+
+    /// Expanded stats snapshot showing Claude 5h/7d alongside Antigravity's Gemini remaining quotas.
     private static func writeAntigravityShot(
         local: LocalUsageStore,
         sessions: SessionStore,

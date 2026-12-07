@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generates docs/screenshot.png and docs/pomodoro.png for README using sanitized DemoData
+# Generates docs/screenshot.png, docs/pomodoro.png, and docs/extras.png for README using sanitized DemoData
 # (never real quotas, costs, or conversation titles). Requires Pillow.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -39,6 +39,9 @@ def compose(pill_name: str, panel_name: str, out_path: str) -> None:
 
 compose("demo-collapsed", "demo-expanded", "docs/screenshot.png")
 compose("pomodoro-collapsed", "pomodoro-expanded-active", "docs/pomodoro.png")
+
+extras = Image.open(f"{work}/demo-extras.png").convert("RGBA")
+extras.convert("RGB").resize((extras.width // 2, extras.height // 2), Image.LANCZOS).save("docs/extras.png")
 PY
 
-echo "OK → docs/screenshot.png, docs/pomodoro.png"
+echo "OK → docs/screenshot.png, docs/pomodoro.png, docs/extras.png"

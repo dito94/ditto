@@ -54,6 +54,7 @@ final class ExtraBrightness {
         // held at the 1,000-nit ceiling.
         if let shown = ProcessInfo.processInfo.environment["CLAWDIO_BRIGHTNESS"] {
             enabled = true
+            supported = true
             strength = 0.8
             appliedBoost = shown == "held" ? 1.66 : 1.8
             heldAtCeiling = shown == "held"
@@ -341,3 +342,36 @@ extension NSScreen {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 }
+
+#if DEBUG
+extension ExtraBrightness {
+    /// Sets in-memory `@Observable` preview state without touching `UserDefaults`, `start()`, or display gamma tables.
+    /// Returns a closure that restores the previous in-memory values.
+    @discardableResult
+    func setDemoSnapshot(
+        enabled: Bool,
+        strength: Double = 0.8,
+        appliedBoost: Double = 1.8,
+        supported: Bool = true,
+        heldAtCeiling: Bool = false
+    ) -> () -> Void {
+        let prevEnabled = self.enabled
+        let prevStrength = self.strength
+        let prevBoost = self.appliedBoost
+        let prevSupported = self.supported
+        let prevHeld = self.heldAtCeiling
+        self.enabled = enabled
+        self.strength = strength
+        self.appliedBoost = appliedBoost
+        self.supported = supported
+        self.heldAtCeiling = heldAtCeiling
+        return {
+            self.enabled = prevEnabled
+            self.strength = prevStrength
+            self.appliedBoost = prevBoost
+            self.supported = prevSupported
+            self.heldAtCeiling = prevHeld
+        }
+    }
+}
+#endif
