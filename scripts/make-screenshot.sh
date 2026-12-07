@@ -7,8 +7,11 @@ cd "$(dirname "$0")/.."
 WORK="$(mktemp -d -t clawdio-shot)"
 trap 'rm -rf "$WORK"' EXIT
 
+if [[ -z "${SDKROOT:-}" ]] && [[ "$(xcode-select -p 2>/dev/null)" == "/Library/Developer/CommandLineTools" ]] && [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
+  export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+fi
 swift build
-CLAWDIO_DEMO=1 "$(swift build --show-bin-path)/Clawdio" --snapshot "$WORK" >/dev/null
+CLAWDIO_DEMO=1 "$(swift build --show-bin-path)/Ditto" --snapshot "$WORK" >/dev/null
 
 mkdir -p docs
 python3 - "$WORK" <<'PY'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build Clawdio.app (bundle sans Dock icon, signé ad-hoc par défaut).
-# SIGN_IDENTITY="Apple Development: ..." ./scripts/build-app.sh  → signature stable
+# Build Ditto.app (bundle without Dock icon, ad-hoc signed by default).
+# SIGN_IDENTITY="Apple Development: ..." ./scripts/build-app.sh  → stable signature
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -9,9 +9,9 @@ if [[ -z "${SDKROOT:-}" ]] && [[ "$(xcode-select -p 2>/dev/null)" == "/Library/D
 fi
 
 swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Clawdio"
+BIN="$(swift build -c release --show-bin-path)/Ditto"
 
-APP="build/Ditto.app"   # the app is called Ditto; the package/target is still "Clawdio"
+APP="build/Ditto.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/Ditto"

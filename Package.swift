@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Clawdio",
+    name: "Ditto",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "Clawdio",
-            path: "Sources/Clawdio"
+            name: "Ditto",
+            path: "Sources/Ditto"
         ),
         // Ditto's ping-guard root helper (a LaunchDaemon, installed by AWDLGuard), shipped in Contents/Helpers.
         .executableTarget(

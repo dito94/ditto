@@ -15,7 +15,7 @@
 
 <p align="center"><img src="docs/screenshot.png" width="460" alt="Ditto pill in the notch and expanded panel"></p>
 
-<p align="center"><sub>Screenshot with sample data. Based on upstream MIT-licensed <a href="LICENSE">Clawdio</a>.</sub></p>
+<p align="center"><sub>Screenshot with sample data.</sub></p>
 
 ---
 
@@ -36,7 +36,7 @@
 
 ## Automatic Updates
 
-Ditto includes a built-in, zero-dependency GitHub Releases updater ([`AppUpdater.swift`](Sources/Clawdio/Data/AppUpdater.swift)):
+Ditto includes a built-in, zero-dependency GitHub Releases updater ([`AppUpdater.swift`](Sources/Ditto/Data/AppUpdater.swift)):
 
 - Checks `https://github.com/dito94/ditto-releases/releases/latest/download/latest.json` on startup and every 6 hours (or manually via **Settings → Updates → Check**).
 - Verifies every `.dmg` download against its **SHA-256** checksum and **Ed25519 signature** (`CryptoKit`) using the public key embedded in [`Resources/Info.plist`](Resources/Info.plist).
@@ -84,12 +84,12 @@ Plain Swift package (AppKit + SwiftUI, no Xcode project):
 ```bash
 # Debug build & run
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift build
-.build/debug/Clawdio
+.build/debug/Ditto
 
 # Run self-tests
-.build/debug/Clawdio --pomodoro-selftest
-.build/debug/Clawdio --antigravity-selftest
-.build/debug/Clawdio --updater-selftest
+.build/debug/Ditto --pomodoro-selftest
+.build/debug/Ditto --antigravity-selftest
+.build/debug/Ditto --updater-selftest
 
 # Build release app bundle (auto-selects MacOSX26.5.sdk when CommandLineTools lacks SwiftUIMacros)
 ./scripts/build-app.sh
@@ -101,7 +101,7 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift build
 ./scripts/release.sh 0.2.4 --notes "What changed"
 ```
 
-> **Note:** Private release signing keys live outside the repository (default `~/Library/Application Support/Clawdio/release-signing.key`, `chmod 600`) and must never be committed.
+> **Note:** Private release signing keys live outside the repository (configured via `DITTO_SIGNING_KEY`) and must never be committed.
 
 ---
 

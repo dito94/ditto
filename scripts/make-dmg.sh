@@ -11,22 +11,22 @@ trap 'rm -rf "$WORK"' EXIT
 # Both architectures build into the same products folder: build one, set it aside, then the other.
 for ARCH in arm64 x86_64; do
   swift build -c release --triple "$ARCH-apple-macosx14.0" >/dev/null
-  cp "$(swift build -c release --triple "$ARCH-apple-macosx14.0" --show-bin-path)/Clawdio" "$WORK/Clawdio-$ARCH"
+  cp "$(swift build -c release --triple "$ARCH-apple-macosx14.0" --show-bin-path)/Ditto" "$WORK/Ditto-$ARCH"
 done
-lipo -create "$WORK/Clawdio-arm64" "$WORK/Clawdio-x86_64" -output "$WORK/Clawdio"
+lipo -create "$WORK/Ditto-arm64" "$WORK/Ditto-x86_64" -output "$WORK/Ditto"
 
 # Same bundle as build-app.sh, with the universal binary.
 ./scripts/build-app.sh >/dev/null
 APP="$WORK/stage/Ditto.app"
 mkdir -p "$WORK/stage"
 ditto build/Ditto.app "$APP"
-cp "$WORK/Clawdio" "$APP/Contents/MacOS/Ditto"
+cp "$WORK/Ditto" "$APP/Contents/MacOS/Ditto"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
 ln -s /Applications "$WORK/stage/Applications"
 cp scripts/dmg-readme.txt "$WORK/stage/Read me first.txt"
 
 mkdir -p dist
-rm -f dist/Ditto.dmg dist/Clawdio.dmg
+rm -f dist/Ditto.dmg
 hdiutil create -volname "Ditto" -srcfolder "$WORK/stage" -fs HFS+ -format UDZO -ov dist/Ditto.dmg >/dev/null
 echo "OK → dist/Ditto.dmg ($(lipo -archs "$APP/Contents/MacOS/Ditto"))"
 # The normal build is arm64 again (the products folder now holds the last architecture built).
