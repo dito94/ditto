@@ -49,8 +49,8 @@ Ditto includes a built-in, zero-dependency GitHub Releases updater ([`AppUpdater
 
 ### 1. Multi-Agent Quota & Usage Grid
 - **Compact 2-column quota bars** in the expanded notch panel:
-  - **Claude Code:** `Session` (5h), `Weekly` (7d), and `Fable` (when present) with live reset countdowns and 5-hour pace forecast.
-  - **Antigravity / Gemini:** Live remaining quota (`% left`) and reset countdowns read via `agy usage --json` for both **Gemini** (`5h` & `Weekly`) and **AGY 3P** (Antigravity's shared third-party model pool).
+  - **Claude Code:** `Claude 5h`, `Claude 7d`, and `Fable` (when present) with live reset countdowns and 5-hour pace forecast.
+  - **Antigravity / Gemini:** `Gemini 5h` and `Gemini 7d` usage (`%` used) and reset countdowns read via `agy usage --json`.
   - **Codex:** Plan and window limits read from `codex app-server` and local rollouts.
 - **Notch pill wings:** Show your selected quota bars, live task timer, or active Pomodoro round dots + countdown, alongside an animated mascot reacting to your active agent sessions.
 - **30-day analytics:** Stacked daily cost/token bar chart, per-project breakdown, and conversation history threads.

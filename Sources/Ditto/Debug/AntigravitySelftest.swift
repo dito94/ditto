@@ -98,13 +98,14 @@ enum AntigravitySelftest {
         """
         if case .reading(let parsed) = AntigravityLimits.parse(data: Data(payload.utf8), at: refNow) {
             out.check("agy usage parses 2 groups", parsed.groups.count == 2)
-            out.check("short names Gemini and AGY 3P", parsed.groups.map(\.shortName) == ["Gemini", "AGY 3P"])
             out.check("5h sorted before weekly", parsed.groups[0].buckets.map(\.window) == ["5h", "weekly"])
-            out.check("remaining fraction scaled to %", abs(parsed.groups[0].buckets[0].remainingPercent - 73.5) < 0.01)
+            out.check("usedPercent computed from remaining_fraction", abs(parsed.groups[0].buckets[0].usedPercent - 26.5) < 0.01)
             out.check("epoch-0 reset_time becomes nil", parsed.groups[1].buckets.allSatisfy { $0.resetsAt == nil })
+            let filtered = AntigravityLimits.resolvedGroups(parsed, now: refNow)
+            out.check("resolvedGroups keeps only Gemini (drops 3p)", filtered.map(\.shortName) == ["Gemini"])
             let expiredResolved = AntigravityLimits.resolvedGroups(parsed, now: refNow.addingTimeInterval(5 * 3600))
-            out.check("expired 5h bucket resolves to 100% nil reset",
-                      expiredResolved[0].buckets[0].remainingPercent == 100 && expiredResolved[0].buckets[0].resetsAt == nil)
+            out.check("expired 5h bucket resolves to 0% used nil reset",
+                      expiredResolved[0].buckets[0].usedPercent == 0 && expiredResolved[0].buckets[0].resetsAt == nil)
         } else {
             out.check("agy usage parses valid JSON", false)
         }

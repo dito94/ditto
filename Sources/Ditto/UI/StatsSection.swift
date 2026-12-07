@@ -376,11 +376,18 @@ struct QuotaPairRow: View {
     private func quotaCell(_ row: UsageRow) -> some View {
         let isCodex = CodexLimits.isCodex(rowID: row.id)
         let dotColor = isCodex ? CodexLimits.tint : ModelPalette.accent
-        let title = isCodex
-            ? (row.title.isEmpty
-                ? "Codex \(CodexLimits.shortLabel(ofRow: row.id))"
-                : "\(row.title) \(CodexLimits.shortLabel(ofRow: row.id))")
-            : t.quotaTitle(id: row.id, fallback: row.title)
+        let title: String = {
+            if isCodex {
+                return row.title.isEmpty
+                    ? "Codex \(CodexLimits.shortLabel(ofRow: row.id))"
+                    : "\(row.title) \(CodexLimits.shortLabel(ofRow: row.id))"
+            }
+            switch row.id {
+            case "session": return "Claude 5h"
+            case "weekly": return "Claude 7d"
+            default: return t.quotaTitle(id: row.id, fallback: row.title)
+            }
+        }()
         let rowPace = row.id == "session" ? pace : nil
         let readingDate = readAt(row.id)
         let level = UsageLevel(percent: row.percent)
@@ -460,7 +467,7 @@ struct QuotaPairRow: View {
     }
 }
 
-/// Compact 2-column row for one Antigravity quota group (e.g. Gemini 5h & Weekly) showing remaining % and reset countdown.
+/// Compact 2-column row for Gemini quota bars (`Gemini 5h`, `Gemini 7d`) showing % used and reset countdown.
 struct AntigravityGroupRow: View {
     let group: AntigravityQuotaReading.Group
     let revealed: Bool
@@ -470,38 +477,34 @@ struct AntigravityGroupRow: View {
     var body: some View {
         let buckets = Array(group.buckets.prefix(2))
         HStack(spacing: 16) {
-            ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
-                bucketColumn(index: index, bucket: bucket)
+            ForEach(buckets) { bucket in
+                bucketColumn(bucket: bucket)
             }
             if buckets.count == 1 {
                 Color.clear.frame(maxWidth: .infinity)
             }
         }
         .frame(height: ExpandedLayout.rowHeight)
-        .help(tooltipText)
+        .help(tooltipText(for: buckets))
     }
 
-    private func bucketColumn(index: Int, bucket: AntigravityQuotaReading.Bucket) -> some View {
-        let remaining = min(max(bucket.remainingPercent, 0), 100)
-        let level = UsageLevel(percent: 100 - remaining)
-        let percentInt = Int(remaining.rounded())
-        let title = index == 0
-            ? "\(group.shortName) \(AntigravityLimits.shortWindowLabel(bucket.window))"
-            : AntigravityLimits.panelWindowLabel(bucket.window)
+    private func bucketColumn(bucket: AntigravityQuotaReading.Bucket) -> some View {
+        let used = bucket.usedPercent
+        let level = UsageLevel(percent: used)
+        let percentInt = Int(used.rounded())
+        let title = "\(group.shortName) \(AntigravityLimits.shortWindowLabel(bucket.window))"
 
         return VStack(spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                if index == 0 {
-                    Circle()
-                        .fill(AntigravityLimits.tint)
-                        .frame(width: 5, height: 5)
-                        .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 1 }
-                }
+                Circle()
+                    .fill(AntigravityLimits.tint)
+                    .frame(width: 5, height: 5)
+                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 1 }
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(index == 0 ? 0.96 : 0.78))
+                    .foregroundStyle(.white.opacity(0.96))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.85)
                 if let resetsAt = bucket.resetsAt {
                     TimelineView(.periodic(from: .now, by: 15)) { context in
                         Text(Self.compactRemaining(until: resetsAt, from: context.date))
@@ -511,17 +514,12 @@ struct AntigravityGroupRow: View {
                     }
                 }
                 Spacer(minLength: 4)
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text("\(percentInt)%")
-                        .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(level.color)
-                        .contentTransition(.numericText())
-                        .animation(.smooth(duration: 0.45), value: percentInt)
-                    Text("left")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-                .fixedSize()
+                Text("\(percentInt)%")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(level.color)
+                    .contentTransition(.numericText())
+                    .animation(.smooth(duration: 0.45), value: percentInt)
+                    .fixedSize()
             }
 
             GeometryReader { proxy in
@@ -529,9 +527,9 @@ struct AntigravityGroupRow: View {
                     Capsule().fill(.white.opacity(0.12))
                     Capsule()
                         .fill(level.color)
-                        .frame(width: proxy.size.width * (revealed ? min(max(remaining / 100, 0.012), 1) : 0))
+                        .frame(width: proxy.size.width * (revealed ? min(max(used / 100, 0.012), 1) : 0))
                         .animation(.smooth(duration: 0.35), value: revealed)
-                        .animation(.smooth(duration: 0.6), value: remaining)
+                        .animation(.smooth(duration: 0.6), value: used)
                 }
             }
             .frame(height: 4)
@@ -539,8 +537,9 @@ struct AntigravityGroupRow: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var tooltipText: String {
-        var parts = [group.name]
+    private func tooltipText(for buckets: [AntigravityQuotaReading.Bucket]) -> String {
+        let usageSummary = buckets.map { "\(AntigravityLimits.shortWindowLabel($0.window)) \(Int($0.usedPercent.rounded()))% used" }.joined(separator: ", ")
+        var parts = [group.name, usageSummary]
         if let desc = group.description, !desc.isEmpty { parts.append(desc) }
         if let readAt { parts.append(AgeText.phrase(from: readAt, to: .now, t: t)) }
         return parts.joined(separator: " · ")

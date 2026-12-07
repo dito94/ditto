@@ -7,6 +7,10 @@ struct AntigravityQuotaReading: Equatable, Codable {
         var window: String
         var remainingPercent: Double
         var resetsAt: Date?
+
+        var usedPercent: Double {
+            min(max(100 - remainingPercent, 0), 100)
+        }
     }
 
     struct Group: Identifiable, Equatable, Codable {
@@ -162,26 +166,28 @@ enum AntigravityLimits {
 
     static func resolvedGroups(_ reading: AntigravityQuotaReading?, now: Date = .now) -> [AntigravityQuotaReading.Group] {
         guard let reading else { return [] }
-        return reading.groups.map { group in
-            let resolvedBuckets = group.buckets.map { bucket in
-                if let resetsAt = bucket.resetsAt, resetsAt <= now {
-                    return AntigravityQuotaReading.Bucket(
-                        id: bucket.id,
-                        window: bucket.window,
-                        remainingPercent: 100,
-                        resetsAt: nil
-                    )
+        return reading.groups
+            .filter { $0.id == "gemini" }
+            .map { group in
+                let resolvedBuckets = group.buckets.map { bucket in
+                    if let resetsAt = bucket.resetsAt, resetsAt <= now {
+                        return AntigravityQuotaReading.Bucket(
+                            id: bucket.id,
+                            window: bucket.window,
+                            remainingPercent: 100,
+                            resetsAt: nil
+                        )
+                    }
+                    return bucket
                 }
-                return bucket
+                return AntigravityQuotaReading.Group(
+                    id: group.id,
+                    name: group.name,
+                    shortName: group.shortName,
+                    description: group.description,
+                    buckets: resolvedBuckets
+                )
             }
-            return AntigravityQuotaReading.Group(
-                id: group.id,
-                name: group.name,
-                shortName: group.shortName,
-                description: group.description,
-                buckets: resolvedBuckets
-            )
-        }
     }
 
     static func notchRows(_ reading: AntigravityQuotaReading?, now: Date = .now) -> [UsageRow] {
@@ -191,7 +197,7 @@ enum AntigravityLimits {
             UsageRow(
                 id: "\(rowPrefix)\(bucket.id)",
                 title: bucket.window,
-                percent: bucket.remainingPercent,
+                percent: bucket.usedPercent,
                 resetsAt: bucket.resetsAt
             )
         }

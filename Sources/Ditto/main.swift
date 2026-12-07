@@ -226,15 +226,16 @@ MainActor.assumeIsolated {
         }
     }
 
-    // `Clawdio --antigravity-limits`: asks `agy usage --json` for Antigravity's remaining quotas right now.
+    // `Ditto --antigravity-limits`: asks `agy usage --json` for Gemini's used quotas right now.
     if CommandLine.arguments.contains("--antigravity-limits") {
         Task {
             switch await AntigravityLimits.readLimits() {
             case .reading(let reading):
-                for g in reading.groups {
-                    print(g.name, "(\(g.shortName)):", g.buckets.map { "\($0.window) \(Int($0.remainingPercent.rounded()))% left resets \($0.resetsAt.map { "\($0)" } ?? "-")" }.joined(separator: " · "))
+                let groups = AntigravityLimits.resolvedGroups(reading)
+                for g in groups {
+                    print(g.name, "(\(g.shortName)):", g.buckets.map { "\(AntigravityLimits.shortWindowLabel($0.window)) \(Int($0.usedPercent.rounded()))% used resets \($0.resetsAt.map { "\($0)" } ?? "-")" }.joined(separator: " · "))
                 }
-                exit(reading.groups.isEmpty ? 1 : 0)
+                exit(groups.isEmpty ? 1 : 0)
             case .noCLI: print("no Antigravity CLI (agy) found"); exit(1)
             case .failed(let why): print("failed:", why); exit(1)
             }

@@ -313,8 +313,9 @@ final class UsageModel {
             nextAntigravityRead = Date.now.addingTimeInterval(300)
             antigravityReading = reading
             AntigravityLimits.save(reading)
-            let summary = reading.groups.map { group in
-                let parts = group.buckets.map { "\(AntigravityLimits.shortWindowLabel($0.window)) \(Int($0.remainingPercent.rounded()))%" }
+            let resolved = AntigravityLimits.resolvedGroups(reading)
+            let summary = resolved.map { group in
+                let parts = group.buckets.map { "\(AntigravityLimits.shortWindowLabel($0.window)) \(Int($0.usedPercent.rounded()))%" }
                 return "\(group.shortName) " + parts.joined(separator: ", ")
             }.joined(separator: "; ")
             Self.diag("antigravity limits: \(summary)")
@@ -409,7 +410,7 @@ final class UsageModel {
 
     private func antigravityBar(_ row: UsageRow) -> NotchBar {
         let short = AntigravityLimits.shortWindowLabel(row.title)
-        return NotchBar(id: row.id, row: row, label: "G\(short)", codex: false, antigravity: true, remaining: true)
+        return NotchBar(id: row.id, row: row, label: "G\(short)", codex: false, antigravity: true, remaining: false)
     }
 
     private func chosenNotchBars(_ choice: String) -> [NotchBar] {
@@ -425,7 +426,7 @@ final class UsageModel {
         let claude = claudeBar("session")
         let codex = codexRows.first.map(codexBar) ?? NotchBar(id: "cx", row: nil, label: "cx", codex: true)
         let ag = antigravityNotchRows.first.map(antigravityBar)
-            ?? NotchBar(id: "ag", row: nil, label: "G5h", codex: false, antigravity: true, remaining: true)
+            ?? NotchBar(id: "ag", row: nil, label: "G5h", codex: false, antigravity: true, remaining: false)
         switch (showClaude, showCodex) {
         case (true, true):
             guard let chosen else { return [claude, codex] }
