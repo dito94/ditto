@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Ditto</string>
+	<key>CFBundleExecutable</key>
+	<string>Ditto</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.clawdio.notch</string>
+	<key>CFBundleName</key>
+	<string>Ditto</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.3</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>DittoUpdatePublicKey</key>
+	<string>RBT0NCGPvl6NUj61pKCQZkCGk+m6xsGnIrvQkhA+xbY=</string>
+	<key>DittoUpdateRepo</key>
+	<string>dito94/ditto-releases</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Cooldown reads the address of the front browser tab to spot limited websites, and replaces it with a blank page during a cooldown.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>
