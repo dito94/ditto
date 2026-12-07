@@ -7,7 +7,6 @@ enum PopupPage: Hashable {
     case history
     case thread(String)   // id de la session
     case settings
-    case projects
     /// Pomodoro timer (`PomodoroPage`).
     case pomodoro
 }

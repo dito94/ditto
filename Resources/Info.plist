@@ -15,13 +15,13 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.3</string>
+	<string>0.2.4</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>DittoUpdatePublicKey</key>
 	<string>RBT0NCGPvl6NUj61pKCQZkCGk+m6xsGnIrvQkhA+xbY=</string>
 	<key>DittoUpdateRepo</key>
-	<string>dito94/ditto-releases</string>
+	<string>dito94/ditto</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>

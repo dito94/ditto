@@ -1226,7 +1226,7 @@ private struct ExpandedContent: View {
 
             // Boutons dans la bande du notch, de part et d'autre de l'encoche : exactement là où se trouvaient
             // les ailes de la pastille, donc elles "deviennent" la barre d'outils (comme l'app de référence).
-            TopBand(usage: usage, local: local, sessions: sessions, state: state, pomodoro: pomodoro)
+            TopBand(usage: usage, local: local, sessions: sessions, state: state)
         }
         .animation(.easeOut(duration: 0.22), value: state.page)
         .onAppear { appeared = true }
@@ -1242,8 +1242,6 @@ private struct ExpandedContent: View {
             ThreadPage(store: sessions, sessionID: id)
         case .settings:
             SettingsPage(settings: settings, sessions: sessions, usage: usage)
-        case .projects:
-            ProjectsPage(stats: local.stats, state: state)
         case .pomodoro:
             PomodoroPage(store: pomodoro)
         }
@@ -1371,6 +1369,30 @@ private struct ExpandedContent: View {
                 .buttonStyle(.plain)
                 .help("Install Ditto v\(manifest.version)")
             }
+            // Pomodoro timer toggle right beside Extra Brightness.
+            let pomodoroTint: Color = {
+                if state.page == .pomodoro { return .white }
+                if pomodoro.isActive { return PomodoroColors.tint(for: pomodoro.phase, isPaused: pomodoro.isPaused) }
+                return .white.opacity(0.45)
+            }()
+            Button {
+                withAnimation(.snappy(duration: 0.3)) { state.page = state.page == .pomodoro ? .stats : .pomodoro }
+            } label: {
+                TomatoIcon(color: pomodoroTint)
+                    .frame(width: 11, height: 11)
+                    .frame(width: 20, height: 18)
+                    .overlay(alignment: .topTrailing) {
+                        if pomodoro.isActive && state.page != .pomodoro {
+                            Circle()
+                                .fill(PomodoroColors.tint(for: pomodoro.phase, isPaused: pomodoro.isPaused))
+                                .frame(width: 4, height: 4)
+                                .offset(x: -2, y: 2)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Pomodoro")
             // Extra brightness on the XDR display, on or off (strength in Settings).
             let boost = ExtraBrightness.shared
             if boost.supported || boost.enabled {
@@ -1542,7 +1564,6 @@ private struct TopBand: View {
     let local: LocalUsageStore
     let sessions: SessionStore
     @Bindable var state: NotchState
-    let pomodoro: PomodoroStore
     @Environment(\.t) private var t
 
     var body: some View {
@@ -1551,11 +1572,6 @@ private struct TopBand: View {
             // On laisse libre la zone de l'encoche matérielle.
             Spacer(minLength: state.geometry.notchSize.width + 24)
             HStack(spacing: 2) {
-                pomodoroButton
-                iconButton("folder") {
-                    withAnimation(.snappy(duration: 0.3)) { state.page = state.page == .projects ? .stats : .projects }
-                }
-                .help(t(.projects))
                 iconButton("gearshape") {
                     withAnimation(.snappy(duration: 0.3)) { state.page = state.page == .settings ? .stats : .settings }
                 }
@@ -1570,7 +1586,6 @@ private struct TopBand: View {
                     value: usage.isRefreshing
                 )
                 .disabled(usage.isRefreshing)
-                iconButton("chevron.up") { state.setExpanded(false) }
             }
         }
         .padding(.horizontal, 30)
@@ -1598,37 +1613,11 @@ private struct TopBand: View {
         .buttonStyle(.plain)
     }
 
-    private var pomodoroButton: some View {
-        let tint: Color = {
-            if state.page == .pomodoro { return .white }
-            if pomodoro.isActive { return PomodoroColors.tint(for: pomodoro.phase, isPaused: pomodoro.isPaused) }
-            return .white.opacity(0.7)
-        }()
-        return Button {
-            withAnimation(.snappy(duration: 0.3)) { state.page = state.page == .pomodoro ? .stats : .pomodoro }
-        } label: {
-            TomatoIcon(color: tint)
-                .frame(width: 12, height: 12)
-                .frame(width: 26, height: 24)
-                .overlay(alignment: .topTrailing) {
-                    if pomodoro.isActive && state.page != .pomodoro {
-                        Circle()
-                            .fill(PomodoroColors.tint(for: pomodoro.phase, isPaused: pomodoro.isPaused))
-                            .frame(width: 4, height: 4)
-                            .offset(x: -4, y: 4)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Pomodoro")
-    }
-
     /// Où mène "Retour" (nil = on est sur la page stats, le bouton ouvre l'historique).
     private var backTarget: PopupPage? {
         switch state.page {
         case .stats: nil
-        case .history, .settings, .projects, .pomodoro: .stats
+        case .history, .settings, .pomodoro: .stats
         case .thread: .history
         }
     }

@@ -38,7 +38,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 export VERSION
-REPO="${DITTO_REPO:-$(/usr/libexec/PlistBuddy -c "Print :DittoUpdateRepo" Resources/Info.plist 2>/dev/null || echo "dito94/ditto-releases")}"
+REPO="${DITTO_REPO:-$(/usr/libexec/PlistBuddy -c "Print :DittoUpdateRepo" Resources/Info.plist 2>/dev/null || echo "dito94/ditto")}"
 KEY_PATH="${DITTO_SIGNING_KEY:-$HOME/Library/Application Support/Clawdio/release-signing.key}"
 TAG="v$VERSION"
 

@@ -717,6 +717,9 @@ struct SettingsPage: View {
             HStack(spacing: 4) {
                 Text("Max · updated just now")
                 Spacer()
+                TomatoIcon(color: .white.opacity(0.45))
+                    .frame(width: 11, height: 11)
+                    .frame(width: 20, height: 18)
                 Image(systemName: boost.enabled ? "sun.max.fill" : "sun.max")
                     .foregroundStyle(boost.enabled ? AnyShapeStyle(ExtraBrightness.tint) : AnyShapeStyle(.white.opacity(0.45)))
                     .frame(width: 20, height: 18)

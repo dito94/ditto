@@ -22,9 +22,9 @@ enum UpdaterSelftest {
         check("invalid version rejected", AppVersion("not-a-version") == nil)
 
         // 2. Download URL allowlist
-        check("allows github.com https", UpdateCrypto.isAllowedDownloadURL(URL(string: "https://github.com/dito94/ditto-releases/releases/download/v0.2.3/Ditto-0.2.3.zip")!))
+        check("allows github.com https", UpdateCrypto.isAllowedDownloadURL(URL(string: "https://github.com/dito94/ditto/releases/download/v0.2.4/Ditto-0.2.4.zip")!))
         check("allows objects.githubusercontent.com https", UpdateCrypto.isAllowedDownloadURL(URL(string: "https://objects.githubusercontent.com/abc/Ditto.zip")!))
-        check("rejects http github.com", !UpdateCrypto.isAllowedDownloadURL(URL(string: "http://github.com/dito94/ditto-releases/Ditto.zip")!))
+        check("rejects http github.com", !UpdateCrypto.isAllowedDownloadURL(URL(string: "http://github.com/dito94/ditto/Ditto.zip")!))
         check("rejects untrusted host", !UpdateCrypto.isAllowedDownloadURL(URL(string: "https://evil.example.com/Ditto.zip")!))
 
         // 3. Ed25519 sign & verify round-trip

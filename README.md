@@ -3,7 +3,7 @@
 <h1 align="center">Ditto</h1>
 
 <p align="center">
-  <a href="https://github.com/dito94/ditto-releases/releases/latest"><img src="https://img.shields.io/github/v/release/dito94/ditto-releases?color=D97757&label=release" alt="Latest release"></a>
+  <a href="https://github.com/dito94/ditto/releases/latest"><img src="https://img.shields.io/github/v/release/dito94/ditto?color=D97757&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-5A626C" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Swift-6-F05138" alt="Swift 6">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3E5C9A" alt="MIT license"></a>
@@ -45,7 +45,7 @@
 
 ## Install
 
-1. Download the universal **`Ditto-<version>.dmg`** (Apple Silicon + Intel) from the [**Latest Release**](https://github.com/dito94/ditto-releases/releases/latest).
+1. Download the universal **`Ditto-<version>.dmg`** (Apple Silicon + Intel) from the [**Latest Release**](https://github.com/dito94/ditto/releases/latest).
 2. Drag **Ditto.app** to **Applications**.
 3. First launch (ad-hoc signed): **Right-click → Open → Open**, or run `xattr -dr com.apple.quarantine /Applications/Ditto.app`.
 
@@ -57,7 +57,7 @@
 
 - **Local-first:** Claude, Codex, and Antigravity sessions are read locally and never uploaded.
 - **Direct CLI & OAuth reads:** Uses your existing local `claude` OAuth token, `agy usage --json`, and `codex app-server`.
-- **Zero telemetry:** Network requests go only to Anthropic's usage endpoint and `github.com/dito94/ditto-releases` for updates.
+- **Zero telemetry:** Network requests go only to Anthropic's usage endpoint and `github.com/dito94/ditto` for updates.
 
 ---
 
