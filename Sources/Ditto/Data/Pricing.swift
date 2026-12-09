@@ -20,11 +20,15 @@ struct Rates {
     }
 
     func cost(_ r: TokenRecord) -> Double {
-        (Double(r.input) * input
-            + Double(r.output) * output
-            + Double(r.cacheRead) * cacheRead
-            + Double(r.write5m) * cacheWrite5m
-            + Double(r.write1h) * cacheWrite1h) / 1_000_000
+        cost(input: r.input, output: r.output, cacheRead: r.cacheRead, write5m: r.write5m, write1h: r.write1h)
+    }
+
+    func cost(input: Int, output: Int, cacheRead: Int, write5m: Int, write1h: Int) -> Double {
+        (Double(input) * self.input
+            + Double(output) * self.output
+            + Double(cacheRead) * self.cacheRead
+            + Double(write5m) * cacheWrite5m
+            + Double(write1h) * cacheWrite1h) / 1_000_000
     }
 }
 

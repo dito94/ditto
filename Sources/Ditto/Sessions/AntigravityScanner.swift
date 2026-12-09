@@ -214,17 +214,17 @@ actor AntigravityScanner {
             }
         }
         _ = SQLiteReader.query(db, "SELECT metadata FROM steps ORDER BY idx DESC LIMIT 1") { stmt in
-            summary.lastStep = createdAt(SQLiteReader.blob(stmt, 0))
+            summary.lastStep = SQLiteReader.withBlob(stmt, 0) { createdAt($0) }
         }
         _ = SQLiteReader.query(db, "SELECT metadata FROM steps WHERE step_type = \(Kind.userInput) ORDER BY idx DESC LIMIT 1") { stmt in
-            summary.taskStart = createdAt(SQLiteReader.blob(stmt, 0))
+            summary.taskStart = SQLiteReader.withBlob(stmt, 0) { createdAt($0) }
         }
         return summary
     }
 
     /// A step's creation time: its metadata's field 1 (a protobuf `Timestamp`: seconds, nanos).
-    static func createdAt(_ metadata: [UInt8]) -> Date? {
-        guard let stamp = ProtoReader.message(field: 1, in: metadata[...]),
+    static func createdAt<C: RandomAccessCollection>(_ metadata: C) -> Date? where C.Element == UInt8, C.Index == Int {
+        guard let stamp = ProtoReader.message(field: 1, in: metadata),
               let seconds = ProtoReader.varint(field: 1, in: stamp), seconds > 1_000_000_000 else { return nil }
         let nanos = ProtoReader.varint(field: 2, in: stamp) ?? 0
         return Date(timeIntervalSince1970: Double(seconds) + Double(nanos) / 1e9)
@@ -260,7 +260,7 @@ actor AntigravityScanner {
 
 /// Just enough protobuf to find a step's creation time: the first field with a given number, top level only.
 enum ProtoReader {
-    static func varint(field: Int, in bytes: ArraySlice<UInt8>) -> UInt64? {
+    static func varint<C: RandomAccessCollection>(field: Int, in bytes: C) -> UInt64? where C.Element == UInt8, C.Index == Int {
         var found: UInt64?
         walk(bytes) { number, wire, value, _ in
             if number == field, wire == 0, found == nil { found = value }
@@ -268,8 +268,8 @@ enum ProtoReader {
         return found
     }
 
-    static func message(field: Int, in bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8>? {
-        var found: ArraySlice<UInt8>?
+    static func message<C: RandomAccessCollection>(field: Int, in bytes: C) -> C.SubSequence? where C.Element == UInt8, C.Index == Int {
+        var found: C.SubSequence?
         walk(bytes) { number, wire, _, payload in
             if number == field, wire == 2, found == nil { found = payload }
         }
@@ -278,7 +278,7 @@ enum ProtoReader {
 
     /// Each top-level field: its number, wire type, varint value (wire 0) or payload (wire 2). Stops at anything
     /// malformed.
-    private static func walk(_ bytes: ArraySlice<UInt8>, _ visit: (Int, UInt64, UInt64, ArraySlice<UInt8>) -> Void) {
+    private static func walk<C: RandomAccessCollection>(_ bytes: C, _ visit: (Int, UInt64, UInt64, C.SubSequence) -> Void) where C.Element == UInt8, C.Index == Int {
         var i = bytes.startIndex
         func readVarint() -> UInt64? {
             var value: UInt64 = 0, shift: UInt64 = 0
@@ -297,7 +297,7 @@ enum ProtoReader {
             switch wire {
             case 0:
                 guard let value = readVarint() else { return }
-                visit(number, wire, value, [])
+                visit(number, wire, value, bytes[i..<i])
             case 1:
                 guard bytes.endIndex - i >= 8 else { return }
                 i += 8

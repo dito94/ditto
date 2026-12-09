@@ -1,6 +1,7 @@
 import CoreText
 import Foundation
 import Observation
+import os
 import ServiceManagement
 import SwiftUI
 
@@ -20,9 +21,11 @@ enum TimeFont: String, CaseIterable, Identifiable {
 
     func font(size: CGFloat) -> Font {
         switch self {
-        case .minecraft: .custom("Monocraft-Bold", size: size)
-        case .system: .system(size: size, weight: .semibold, design: .rounded).monospacedDigit()
-        case .mono: .system(size: size, weight: .semibold, design: .monospaced)
+        case .minecraft:
+            FontRegistry.registerBundledFonts()
+            return .custom("Monocraft-Bold", size: size)
+        case .system: return .system(size: size, weight: .semibold, design: .rounded).monospacedDigit()
+        case .mono: return .system(size: size, weight: .semibold, design: .monospaced)
         }
     }
 }
@@ -130,6 +133,7 @@ final class AppSettings {
     func setAvatar(_ character: AvatarCharacter) {
         avatar = character
         UserDefaults.standard.set(character.rawValue, forKey: "clawdio.avatar")
+        MascotFrames.shared.clear(except: character)
     }
 
     func setHoverStyle(_ style: HoverStyle) {
@@ -175,7 +179,16 @@ final class AppSettings {
 
 /// Enregistre les polices embarquées (Monocraft, licence OFL) pour ce processus.
 enum FontRegistry {
+    private static let state = OSAllocatedUnfairLock(initialState: false)
+
     static func registerBundledFonts() {
+        let shouldRegister = state.withLock { registered -> Bool in
+            if registered { return false }
+            registered = true
+            return true
+        }
+        guard shouldRegister else { return }
+
         var folders: [URL] = []
         if let resources = Bundle.main.resourceURL { folders.append(resources.appending(path: "Fonts")) }
         #if DEBUG

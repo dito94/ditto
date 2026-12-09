@@ -6,7 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         PreferencesMigration.run() // avant toute lecture des préférences
-        FontRegistry.registerBundledFonts()
+        URLCache.shared.memoryCapacity = 0
+        URLCache.shared.diskCapacity = 0
         notch = NotchController()
         Probe.start()
     }

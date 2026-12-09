@@ -456,14 +456,15 @@ actor SessionScanner {
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return format
     }()
+    nonisolated(unsafe) private static let stampFormatPlain = ISO8601DateFormatter()
 
     /// Transcript timestamps: "2026-10-13T12:25:34.123Z" (fractions optional).
     private static func date(_ stamp: String) -> Date? {
-        stampFormat.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp)
+        stampFormat.date(from: stamp) ?? stampFormatPlain.date(from: stamp)
     }
 
     private func decode(_ line: Data) -> Entry? {
-        try? decoder.decode(Entry.self, from: Data(line))
+        try? decoder.decode(Entry.self, from: line)
     }
 
     private func summarize(_ url: URL, judge: Bool = true) -> Summary {

@@ -5,6 +5,19 @@ import SQLite3
 // Claude Code's logs give (`LogScanner`), one per model call, on the day it was made. Only numbers are read: token
 // counts, model names, times and the working folder.
 
+/// Aggregated token usage per (day, modelID, project) for external agents (Codex, Antigravity).
+struct UsageBucket: Equatable {
+    var day: Date
+    var latestDate: Date
+    var modelID: String
+    var project: String
+    var input: Int
+    var output: Int
+    var cacheRead: Int
+    var write5m: Int
+    var write1h: Int
+}
+
 /// The project key Claude Code gives a folder ("/Users/me/app" → "-Users-me-app"), so the same project from any agent
 /// adds up in one row.
 func claudeProjectKey(forFolder path: String) -> String {
@@ -32,14 +45,39 @@ func completeLines(_ data: Data) -> Int {
 /// stopped. A compressed one (.jsonl.zst: Codex packs threads it is done with, and never writes them again) is read
 /// once, through zstd when it is installed (Homebrew's; macOS has none) — without it those are left out.
 struct CodexUsageReader {
+    struct Snapshot {
+        let url: URL
+        let modified: Date
+        let size: Int
+        let readTo: Int
+        let file: UInt64
+        let cwd: String?
+        let stateModel: String?
+        let stateCwd: String?
+        let total: Usage?
+        let buckets: [UsageBucket]
+    }
+
     private struct Cached {
         let modified: Date
         let size: Int
         var readTo = 0
         var file: UInt64 = 0
-        var records: [TokenRecord] = []
+        var buckets: [UsageBucket] = []
         var cwd: String?
         var state = Running()
+
+        mutating func add(day: Date, date: Date, modelID: String, project: String, input: Int, output: Int, cacheRead: Int) {
+            if let idx = buckets.firstIndex(where: { $0.day == day && $0.modelID == modelID && $0.project == project }) {
+                if date > buckets[idx].latestDate { buckets[idx].latestDate = date }
+                buckets[idx].input += input
+                buckets[idx].output += output
+                buckets[idx].cacheRead += cacheRead
+            } else {
+                buckets.append(UsageBucket(day: day, latestDate: date, modelID: modelID, project: project,
+                                           input: input, output: output, cacheRead: cacheRead, write5m: 0, write1h: 0))
+            }
+        }
     }
 
     /// Where a rollout's reading had got to: the last total seen, the turn's model and folder.
@@ -96,11 +134,30 @@ struct CodexUsageReader {
 
     /// Every call made since `cutoff`, with each record's project key and the folder names they stand for.
     mutating func records(since cutoff: Date, calendar: Calendar) -> (records: [TokenRecord], projects: [String: String]) {
-        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-                                                          options: [.skipsHiddenFiles]) else { return ([], [:]) }
-        var seen = Set<URL>()
+        let result = buckets(since: cutoff, calendar: calendar)
         var out: [TokenRecord] = []
+        out.reserveCapacity(result.buckets.count)
+        for (idx, b) in result.buckets.enumerated() {
+            var r = TokenRecord(key: "codex|\(idx)", date: b.latestDate, day: b.day, modelID: b.modelID)
+            r.project = b.project
+            r.input = b.input
+            r.output = b.output
+            r.cacheRead = b.cacheRead
+            r.write5m = b.write5m
+            r.write1h = b.write1h
+            out.append(r)
+        }
+        return (out, result.projects)
+    }
+
+    /// Aggregated buckets since `cutoff`, with project folder names and whether the cache changed.
+    mutating func buckets(since cutoff: Date, calendar: Calendar) -> (buckets: [UsageBucket], projects: [String: String], dirty: Bool) {
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                                                          options: [.skipsHiddenFiles]) else { return ([], [:], false) }
+        var seen = Set<URL>()
+        var out: [UsageBucket] = []
         var projects: [String: String] = [:]
+        var dirty = false
         for case let url as URL in walker where url.lastPathComponent.hasPrefix("rollout-") {
             let packed = url.pathExtension == "zst"
             guard packed || url.pathExtension == "jsonl", !packed || Self.zstd != nil,
@@ -109,15 +166,34 @@ struct CodexUsageReader {
             let size = values.fileSize ?? 0
             seen.insert(url)
             var entry = cache[url] ?? Cached(modified: modified, size: size)
-            if entry.modified != modified || entry.size != size || entry.readTo == 0 && entry.records.isEmpty && size > 0 {
+            if cache[url] == nil || entry.modified != modified || entry.size != size || entry.readTo == 0 && entry.buckets.isEmpty && size > 0 {
                 entry = packed ? readPacked(url, modified: modified, size: size) : readLive(url, modified: modified, size: size, after: cache[url])
                 cache[url] = entry
+                dirty = true
             }
             if let cwd = entry.cwd { projects[claudeProjectKey(forFolder: cwd)] = URL(fileURLWithPath: cwd).lastPathComponent }
-            out += entry.records.filter { $0.date >= cutoff }
+            out += entry.buckets.filter { $0.latestDate >= cutoff }
         }
+        let beforeCount = cache.count
         cache = cache.filter { seen.contains($0.key) }
-        return (out, projects)
+        if cache.count != beforeCount { dirty = true }
+        return (out, projects, dirty)
+    }
+
+    func exportCache() -> [Snapshot] {
+        cache.map { url, c in
+            Snapshot(url: url, modified: c.modified, size: c.size, readTo: c.readTo, file: c.file,
+                     cwd: c.cwd, stateModel: c.state.model, stateCwd: c.state.cwd, total: c.state.total, buckets: c.buckets)
+        }
+    }
+
+    mutating func importCache(_ snapshots: [Snapshot]) {
+        cache.removeAll(keepingCapacity: true)
+        for s in snapshots {
+            cache[s.url] = Cached(modified: s.modified, size: s.size, readTo: s.readTo, file: s.file,
+                                  buckets: s.buckets, cwd: s.cwd,
+                                  state: Running(total: s.total, model: s.stateModel, cwd: s.stateCwd))
+        }
     }
 
     private mutating func readLive(_ url: URL, modified: Date, size: Int, after known: Cached?) -> Cached {
@@ -127,7 +203,7 @@ struct CodexUsageReader {
         let file = fstat(handle.fileDescriptor, &info) == 0 ? UInt64(info.st_ino) : 0
         let resume = known.flatMap { $0.file == file && $0.readTo <= Int(info.st_size) ? $0 : nil }
         var entry = resume ?? Cached(modified: modified, size: size)
-        entry = Cached(modified: modified, size: size, readTo: entry.readTo, file: file, records: entry.records, cwd: entry.cwd, state: entry.state)
+        entry = Cached(modified: modified, size: size, readTo: entry.readTo, file: file, buckets: entry.buckets, cwd: entry.cwd, state: entry.state)
         try? handle.seek(toOffset: UInt64(entry.readTo))
         // Complete lines only: one still being written is read next time.
         entry.readTo += stream({ try? handle.read(upToCount: Self.chunk) }, into: &entry, file: url.lastPathComponent,
@@ -188,6 +264,9 @@ struct CodexUsageReader {
     }
 
     private mutating func parse(_ data: Data, into entry: inout Cached, file: String, base: Int) {
+        let calendar = Calendar.current
+        var cachedDayStart = Date.distantFuture
+        var cachedDayEnd = Date.distantPast
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let start = raw.baseAddress else { return }
             var offset = 0
@@ -196,8 +275,9 @@ struct CodexUsageReader {
                 let remaining = raw.count - offset
                 let length = memchr(line, 0x0A, remaining).map { UnsafeRawPointer($0) - line } ?? remaining
                 defer { offset += length + 1 }
-                guard length > 0, Self.markers.contains(where: { memmem(line, min(length, Self.head), $0, $0.count) != nil }),
-                      let decoded = try? decoder.decode(Line.self, from: Data(bytes: line, count: length)),
+                guard length > 0, Self.markers.contains(where: { memmem(line, min(length, Self.head), $0, $0.count) != nil }) else { continue }
+                let slice = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: line), count: length, deallocator: .none)
+                guard let decoded = try? decoder.decode(Line.self, from: slice),
                       let payload = decoded.payload else { continue }
                 if decoded.type == "turn_context" {
                     if let model = payload.model { entry.state.model = model }
@@ -219,13 +299,13 @@ struct CodexUsageReader {
                 }
                 guard let used, used.input_tokens + used.output_tokens > 0 else { continue }
                 let cached = min(max(0, used.cached_input_tokens ?? 0), used.input_tokens)
-                var record = TokenRecord(key: "codex|\(file)|\(base + offset)", date: date,
-                                         day: Calendar.current.startOfDay(for: date), modelID: entry.state.model ?? "gpt")
-                record.input = used.input_tokens - cached
-                record.cacheRead = cached
-                record.output = used.output_tokens
-                record.project = entry.state.cwd.map(claudeProjectKey(forFolder:)) ?? ""
-                entry.records.append(record)
+                if !(date >= cachedDayStart && date < cachedDayEnd) {
+                    cachedDayStart = calendar.startOfDay(for: date)
+                    cachedDayEnd = calendar.date(byAdding: .day, value: 1, to: cachedDayStart) ?? cachedDayStart.addingTimeInterval(86400)
+                }
+                let project = entry.state.cwd.map(claudeProjectKey(forFolder:)) ?? ""
+                entry.add(day: cachedDayStart, date: date, modelID: entry.state.model ?? "gpt", project: project,
+                          input: used.input_tokens - cached, output: used.output_tokens, cacheRead: cached)
             }
         }
     }
@@ -235,9 +315,10 @@ struct CodexUsageReader {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
+    private static let isoPlain = ISO8601DateFormatter()
 
     private static func date(_ stamp: String) -> Date? {
-        isoFraction.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp)
+        isoFraction.date(from: stamp) ?? isoPlain.date(from: stamp)
     }
 }
 
@@ -248,10 +329,22 @@ struct CodexUsageReader {
 /// placeholders in that record; the conversation's generation metadata pairs each number with the model's name
 /// ("claude-opus-4-6-thinking", "gemini-3.1-pro"…). A conversation is read again only when its database changes.
 struct AntigravityUsageReader {
+    struct Snapshot {
+        let url: URL
+        let modified: Date
+        let size: Int
+        let buckets: [UsageBucket]
+    }
+
     private struct Cached {
         let modified: Date
         let size: Int
-        let records: [TokenRecord]
+        let buckets: [UsageBucket]
+    }
+
+    private struct BucketKey: Hashable {
+        let day: Date
+        let modelID: String
     }
 
     private var cache: [URL: Cached] = [:]
@@ -265,36 +358,69 @@ struct AntigravityUsageReader {
 
     /// Every call made since `cutoff`, with each record's project key and the folder names they stand for.
     mutating func records(since cutoff: Date) -> (records: [TokenRecord], projects: [String: String]) {
+        let result = buckets(since: cutoff)
+        var out: [TokenRecord] = []
+        out.reserveCapacity(result.buckets.count)
+        for (idx, b) in result.buckets.enumerated() {
+            var r = TokenRecord(key: "antigravity|\(idx)", date: b.latestDate, day: b.day, modelID: b.modelID)
+            r.project = b.project
+            r.input = b.input
+            r.output = b.output
+            r.cacheRead = b.cacheRead
+            r.write5m = b.write5m
+            r.write1h = b.write1h
+            out.append(r)
+        }
+        return (out, result.projects)
+    }
+
+    /// Aggregated buckets since `cutoff`, with project folder names and whether the cache changed.
+    mutating func buckets(since cutoff: Date) -> (buckets: [UsageBucket], projects: [String: String], dirty: Bool) {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         guard let items = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
-        else { return ([], [:]) }
+        else { return ([], [:], false) }
         let folders = workspaces()
         var seen = Set<URL>()
-        var out: [TokenRecord] = []
+        var out: [UsageBucket] = []
         var projects: [String: String] = [:]
+        var dirty = false
         for url in items where url.pathExtension == "db" {
             guard let values = try? url.resourceValues(forKeys: keys), let modified = values.contentModificationDate, modified >= cutoff else { continue }
             let size = values.fileSize ?? 0
             seen.insert(url)
             let id = url.deletingPathExtension().lastPathComponent
-            var records: [TokenRecord]
+            var entryBuckets: [UsageBucket]
             if let hit = cache[url], hit.modified == modified, hit.size == size {
-                records = hit.records
-            } else if let read = Self.read(url, id: id) {
-                records = read
-                cache[url] = Cached(modified: modified, size: size, records: read)
+                entryBuckets = hit.buckets
+            } else if let read = autoreleasepool(invoking: { Self.read(url, id: id) }) {
+                entryBuckets = read
+                cache[url] = Cached(modified: modified, size: size, buckets: read)
+                dirty = true
             } else {
-                records = cache[url]?.records ?? []
+                entryBuckets = cache[url]?.buckets ?? []
             }
             if let folder = folders[id], !folder.isEmpty {
                 let key = claudeProjectKey(forFolder: folder)
                 projects[key] = URL(fileURLWithPath: folder).lastPathComponent
-                for index in records.indices { records[index].project = key }
+                for index in entryBuckets.indices { entryBuckets[index].project = key }
             }
-            out += records.filter { $0.date >= cutoff }
+            out += entryBuckets.filter { $0.latestDate >= cutoff }
         }
+        let beforeCount = cache.count
         cache = cache.filter { seen.contains($0.key) }
-        return (out, projects)
+        if cache.count != beforeCount { dirty = true }
+        return (out, projects, dirty)
+    }
+
+    func exportCache() -> [Snapshot] {
+        cache.map { Snapshot(url: $0.key, modified: $0.value.modified, size: $0.value.size, buckets: $0.value.buckets) }
+    }
+
+    mutating func importCache(_ snapshots: [Snapshot]) {
+        cache.removeAll(keepingCapacity: true)
+        for s in snapshots {
+            cache[s.url] = Cached(modified: s.modified, size: s.size, buckets: s.buckets)
+        }
     }
 
     /// Each conversation's first workspace folder (conversation_summaries.db).
@@ -310,40 +436,54 @@ struct AntigravityUsageReader {
         return folders
     }
 
-    private static func read(_ url: URL, id: String) -> [TokenRecord]? {
+    private static func read(_ url: URL, id: String) -> [UsageBucket]? {
         guard let db = SQLiteReader.open(url) else { return nil }
         defer { sqlite3_close(db) }
         // Model numbers → names, from the generation metadata (any message holding both).
         var names: [UInt64: String] = [:]
         SQLiteReader.query(db, "SELECT data FROM gen_metadata") { stmt in
-            let blob = SQLiteReader.blob(stmt, 0)
-            for field in [1, 3] {
-                guard let message = ProtoReader.message(field: field, in: blob[...]) else { continue }
-                let number = ProtoReader.message(field: 4, in: message).flatMap { ProtoReader.varint(field: 1, in: $0) }
-                    ?? ProtoReader.varint(field: 1, in: message)
-                let name = [19, 28].lazy.compactMap { ProtoReader.message(field: $0, in: message) }
-                    .compactMap { String(bytes: $0, encoding: .utf8) }.first { Self.looksLikeModel($0) }
-                if let number, let name { names[number] = name }
+            SQLiteReader.withBlob(stmt, 0) { blob in
+                for field in [1, 3] {
+                    guard let message = ProtoReader.message(field: field, in: blob) else { continue }
+                    let number = ProtoReader.message(field: 4, in: message).flatMap { ProtoReader.varint(field: 1, in: $0) }
+                        ?? ProtoReader.varint(field: 1, in: message)
+                    let name = [19, 28].lazy.compactMap { ProtoReader.message(field: $0, in: message) }
+                        .compactMap { String(bytes: $0, encoding: .utf8) }.first { Self.looksLikeModel($0) }
+                    if let number, let name { names[number] = name }
+                }
             }
         }
-        var records: [TokenRecord] = []
+        let calendar = Calendar.current
+        var cachedDayStart = Date.distantFuture
+        var cachedDayEnd = Date.distantPast
+        var buckets: [BucketKey: UsageBucket] = [:]
         let ok = SQLiteReader.query(db, "SELECT idx, metadata FROM steps") { stmt in
-            let blob = SQLiteReader.blob(stmt, 1)
-            guard let usage = ProtoReader.message(field: 9, in: blob[...]),
-                  let date = AntigravityScanner.createdAt(blob) else { return }
-            func n(_ field: Int) -> Int { Int(ProtoReader.varint(field: field, in: usage) ?? 0) }
-            let output = max(n(3), n(9) + n(10))
-            guard n(2) + n(5) + output > 0 else { return }
-            let model = ProtoReader.varint(field: 1, in: usage).map { names[$0] ?? Self.knownModel($0) } ?? "antigravity"
-            var record = TokenRecord(key: "antigravity|\(id)|\(sqlite3_column_int64(stmt, 0))", date: date,
-                                     day: Calendar.current.startOfDay(for: date), modelID: model)
-            record.input = n(2)
-            record.output = output
-            record.cacheRead = n(5)
-            record.write5m = n(4)
-            records.append(record)
+            SQLiteReader.withBlob(stmt, 1) { blob in
+                guard let usage = ProtoReader.message(field: 9, in: blob),
+                      let date = AntigravityScanner.createdAt(blob) else { return }
+                func n(_ field: Int) -> Int { Int(ProtoReader.varint(field: field, in: usage) ?? 0) }
+                let output = max(n(3), n(9) + n(10))
+                guard n(2) + n(5) + output > 0 else { return }
+                let model = ProtoReader.varint(field: 1, in: usage).map { names[$0] ?? Self.knownModel($0) } ?? "antigravity"
+                if !(date >= cachedDayStart && date < cachedDayEnd) {
+                    cachedDayStart = calendar.startOfDay(for: date)
+                    cachedDayEnd = calendar.date(byAdding: .day, value: 1, to: cachedDayStart) ?? cachedDayStart.addingTimeInterval(86400)
+                }
+                let key = BucketKey(day: cachedDayStart, modelID: model)
+                if var existing = buckets[key] {
+                    if date > existing.latestDate { existing.latestDate = date }
+                    existing.input += n(2)
+                    existing.output += output
+                    existing.cacheRead += n(5)
+                    existing.write5m += n(4)
+                    buckets[key] = existing
+                } else {
+                    buckets[key] = UsageBucket(day: cachedDayStart, latestDate: date, modelID: model, project: "",
+                                               input: n(2), output: output, cacheRead: n(5), write5m: n(4), write1h: 0)
+                }
+            }
         }
-        return ok ? records : nil
+        return ok ? Array(buckets.values) : nil
     }
 
     private static func looksLikeModel(_ name: String) -> Bool {
@@ -380,6 +520,7 @@ enum SQLiteReader {
             return nil
         }
         sqlite3_busy_timeout(db, 50)
+        sqlite3_exec(db, "PRAGMA cache_size = -256;", nil, nil, nil)
         return db
     }
 
@@ -404,5 +545,13 @@ enum SQLiteReader {
     static func blob(_ stmt: OpaquePointer, _ column: Int32) -> [UInt8] {
         guard let bytes = sqlite3_column_blob(stmt, column) else { return [] }
         return Array(UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(stmt, column))))
+    }
+
+    static func withBlob<T>(_ stmt: OpaquePointer, _ column: Int32, _ body: (UnsafeBufferPointer<UInt8>) -> T) -> T {
+        let count = Int(sqlite3_column_bytes(stmt, column))
+        guard count > 0, let raw = sqlite3_column_blob(stmt, column) else {
+            return body(UnsafeBufferPointer(start: nil, count: 0))
+        }
+        return body(UnsafeBufferPointer(start: raw.assumingMemoryBound(to: UInt8.self), count: count))
     }
 }

@@ -8,7 +8,7 @@ final class LocalUsageStore {
     private(set) var stats: UsageStats?
     private(set) var isLoading = false
 
-    @ObservationIgnored private let scanner = LogScanner()
+    @ObservationIgnored private let scanner = LogScanner(cacheFile: LogScanner.defaultCacheFile)
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// 60 s en fond (les chiffres ne sont visibles que popup ouvert, et l'ouverture force un refresh),
     /// 20 s tant que le popup est ouvert.

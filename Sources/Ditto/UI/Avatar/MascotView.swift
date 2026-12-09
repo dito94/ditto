@@ -927,9 +927,18 @@ extension View {
 
 /// Each frame a mascot has drawn, kept as a picture: the figure's own motion replays the same frames burst after burst
 /// (its clock restarts at 0), and blinks, hops and signature moves from the same pose go through the same in-betweens.
+private struct RenderedMascot: View {
+    let character: AvatarCharacter
+    let scene: MascotScene
+
+    var body: some View {
+        MascotFigure(character: character, scene: scene).padding(4 * scene.unit)
+    }
+}
+
 /// A frame seen before is a picture swap instead of re-running the whole figure (~3–5 ms for the bigger ones, 2026-10-15).
-/// Only the first `span` seconds of nonstop motion are kept (bursts last up to ~1.8 s); at most `limit` pictures
-/// (~28 KB each at notch size: ~11 MB), the oldest dropped first.
+/// Only the first `span` seconds of nonstop motion are kept (bursts last up to ~1.8 s); at most `limit` plain CPU
+/// bitmaps are kept in an LRU cache (copied out of RenderBox's IOSurface so GPU/surface memory doesn't accumulate).
 @MainActor
 final class MascotFrames {
     static let shared = MascotFrames()
@@ -941,7 +950,7 @@ final class MascotFrames {
         return true
         #endif
     }()
-    static let limit = 400
+    static let limit = 128
     nonisolated static let span: Double = 2
 
     /// `seconds` rounded down to a whole frame at `fps`.
@@ -957,8 +966,14 @@ final class MascotFrames {
         let numbers: [Int32]
     }
 
-    private var images: [Key: CGImage] = [:]
-    private var order: [Key] = []
+    private struct Entry {
+        let image: CGImage
+        var lastUsed: UInt64
+    }
+
+    private var entries: [Key: Entry] = [:]
+    private var tick: UInt64 = 0
+    private var renderer: ImageRenderer<RenderedMascot>?
 
     nonisolated static func key(character: AvatarCharacter, scene: MascotScene, scale: CGFloat) -> Key {
         let p = scene.pose
@@ -972,28 +987,69 @@ final class MascotFrames {
 
     /// The picture for `key` if it has been drawn already (nothing is drawn here).
     func cached(_ key: Key) -> CGImage? {
-        images[key]
+        guard var entry = entries[key] else { return nil }
+        tick &+= 1
+        entry.lastUsed = tick
+        entries[key] = entry
+        return entry.image
+    }
+
+    /// Drop cached frames (e.g. when switching mascots so old characters' bitmaps are freed immediately).
+    func clear(except character: AvatarCharacter? = nil) {
+        if let character {
+            entries = entries.filter { $0.key.character == character }
+        } else {
+            entries.removeAll()
+        }
     }
 
     /// The picture of `scene`: from the cache, or drawn now and kept (`key`: when the caller has it already).
     func image(character: AvatarCharacter, scene: MascotScene, scale: CGFloat, key: Key? = nil) -> CGImage? {
         let key = key ?? Self.key(character: character, scene: scene, scale: scale)
-        if let hit = images[key] {
+        if let hit = cached(key) {
             Probe.count("frame.hit")
             return hit
         }
         let image = Probe.time("frame.render") { () -> CGImage? in
-            let renderer = ImageRenderer(content: MascotFigure(character: character, scene: scene).padding(4 * scene.unit))
-            renderer.scale = scale
-            renderer.isOpaque = false
-            return renderer.cgImage
+            autoreleasepool {
+                let view = RenderedMascot(character: character, scene: scene)
+                let activeRenderer: ImageRenderer<RenderedMascot>
+                if let existing = renderer {
+                    existing.content = view
+                    activeRenderer = existing
+                } else {
+                    let fresh = ImageRenderer(content: view)
+                    renderer = fresh
+                    activeRenderer = fresh
+                }
+                activeRenderer.scale = scale
+                activeRenderer.isOpaque = false
+                guard let raw = activeRenderer.cgImage else { return nil }
+                return Self.cpuCopy(raw)
+            }
         }
         guard let image else { return nil }
-        images[key] = image
-        order.append(key)
-        if order.count > Self.limit {
-            images[order.removeFirst()] = nil
+        tick &+= 1
+        entries[key] = Entry(image: image, lastUsed: tick)
+        if entries.count > Self.limit, let oldest = entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+            entries.removeValue(forKey: oldest)
         }
         return image
+    }
+
+    /// Copies a RenderBox/IOSurface-backed `CGImage` into a plain CPU bitmap so the underlying IOSurface and Metal
+    /// texture are freed immediately when the `autoreleasepool` drains.
+    private static func cpuCopy(_ raw: CGImage) -> CGImage {
+        let width = raw.width
+        let height = raw.height
+        guard width > 0, height > 0 else { return raw }
+        let space = (raw.colorSpace?.model == .rgb ? raw.colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo) else {
+            return raw
+        }
+        ctx.draw(raw, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage() ?? raw
     }
 }
