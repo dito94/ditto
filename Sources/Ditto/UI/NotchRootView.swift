@@ -1586,6 +1586,7 @@ private struct TopBand: View {
                     value: usage.isRefreshing
                 )
                 .disabled(usage.isRefreshing)
+                iconButton("chevron.up") { state.setExpanded(false) }
             }
         }
         .padding(.horizontal, 30)
