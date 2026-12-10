@@ -26,8 +26,6 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>Cooldown reads the address of the front browser tab to spot limited websites, and replaces it with a blank page during a cooldown.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

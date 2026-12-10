@@ -93,14 +93,6 @@ MainActor.assumeIsolated {
         exit(0)
     }
 
-    // `Clawdio --cooldown-selftest`: Cooldown's sync format against SYNC.md's test vector, its schedules and phases
-    // on made-up times (nothing read, saved or sent).
-    if CommandLine.arguments.contains("--cooldown-selftest") {
-        let (lines, passed) = CooldownSelftest.run()
-        lines.forEach { print($0) }
-        exit(passed ? 0 : 1)
-    }
-
     // `Clawdio --pomodoro-selftest`: Pomodoro presets, timer ticks, pause/resume, transitions and stats.
     if CommandLine.arguments.contains("--pomodoro-selftest") {
         let (lines, passed) = PomodoroSelftest.run()
@@ -125,16 +117,6 @@ MainActor.assumeIsolated {
         let (lines, passed) = AWDLSelftest.run()
         lines.forEach { print($0) }
         exit(passed ? 0 : 1)
-    }
-
-    // `Clawdio --cooldown-stats <png> [--dark]`: Cooldown's stats page on made-up numbers, drawn to a picture.
-    if let index = CommandLine.arguments.firstIndex(of: "--cooldown-stats"), index + 1 < CommandLine.arguments.count {
-        exit(CooldownWindow.statsSnapshot(to: CommandLine.arguments[index + 1], dark: CommandLine.arguments.contains("--dark")) ? 0 : 1)
-    }
-
-    // `Clawdio --cooldown-breather <png>`: Cooldown's breather drawn to a picture.
-    if let index = CommandLine.arguments.firstIndex(of: "--cooldown-breather"), index + 1 < CommandLine.arguments.count {
-        exit(CooldownBreather.snapshot(to: CommandLine.arguments[index + 1]) ? 0 : 1)
     }
 
     // `Clawdio --verdict-selftest`: "done, but…" verdicts of made-up turns (no transcript read).
