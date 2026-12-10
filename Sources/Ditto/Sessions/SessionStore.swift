@@ -251,7 +251,7 @@ final class SessionStore {
     private static let replyMinimumShow: TimeInterval = 6
     /// After this long a finished job just counts as idle, whether or not you went back to the chat: the "All done"
     /// bubble has said it by then, no need to keep waving.
-    private static let replyMaximumShow: TimeInterval = 10
+    private static let replyMaximumShow: TimeInterval = 20
 
     /// Apps where you read Claude's replies: the desktop app, terminals and editors running Claude Code.
     private static let chatHosts: Set<String> = [
@@ -265,8 +265,8 @@ final class SessionStore {
     ]
 
     /// Raw scanner states → displayed states: a reply you've looked at (chat app in front after it arrived)
-    /// or that has waited more than 10 minutes counts as idle.
-    private func applySeenReplies(_ fresh: [AgentSession]) -> [AgentSession] {
+    /// or that has waited more than `replyMaximumShow` counts as idle.
+    private func applySeenReplies(_ fresh: [AgentSession], previouslyBusy: Set<String>) -> [AgentSession] {
         let now = Date.now
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         let looking = Self.chatHosts.contains(frontmost)
@@ -275,8 +275,12 @@ final class SessionStore {
         let shown = fresh.map { session -> AgentSession in
             guard session.state == .waitingReply else { return session }
             waiting.insert(session.id)
-            // Already finished when Clawdio first saw it (e.g. at launch): count from the transcript's last write.
-            let since = replySince[session.id] ?? min(now, session.ownActivity ?? session.lastActivity)
+            // A session that just transitioned out of working/needsApproval starts its reply clock now,
+            // so transcript/WAL lag doesn't immediately hide the "All done!" transition.
+            let defaultSince = (hasScanned && previouslyBusy.contains(session.id))
+                ? now
+                : min(now, session.ownActivity ?? session.lastActivity)
+            let since = replySince[session.id] ?? defaultSince
             replySince[session.id] = since
             let age = now.timeIntervalSince(since)
             if looking, age >= Self.replyMinimumShow { seenReplies.insert(session.id) }
@@ -431,10 +435,15 @@ final class SessionStore {
         sessions.filter { Date.now.timeIntervalSince($0.lastActivity) < 600 }.count > 1
     }
 
-    /// `what`, prefixed with the conversation's name when several are going.
+    private func agentPrefix(_ session: AgentSession) -> String? {
+        agents.count > 1 ? session.source.name : nil
+    }
+
+    /// `what`, prefixed with the agent name (when following multiple) and conversation's name when several are going.
     private func about(_ session: AgentSession, _ what: String?) -> String {
+        let agent = agentPrefix(session)
         let name = Self.severalActive(sessions) && !session.title.isEmpty ? session.title : nil
-        return [name, what].compactMap { $0 }.joined(separator: " · ")
+        return [agent, name, what].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func describe(_ activity: AvatarActivity) -> String {
@@ -528,7 +537,10 @@ final class SessionStore {
                 // vite quand un agent finit, mais inutile de scruter le disque toutes les 1,5 s à vide.
                 // A long think writes nothing for minutes: while Claude Code says a session is busy, stay at 2 s so
                 // the "done" bubble and sound come at once.
-                let busy = self?.sessions.contains { Date.now.timeIntervalSince($0.lastActivity) < 180 || $0.liveStatus == .busy } ?? false
+                let busy = self?.sessions.contains {
+                    $0.state == .working || $0.state == .needsApproval
+                        || Date.now.timeIntervalSince($0.lastActivity) < 180 || $0.liveStatus == .busy
+                } ?? false
                 try? await Task.sleep(for: busy ? .seconds(2) : .seconds(6))
             }
         }
@@ -550,7 +562,8 @@ final class SessionStore {
         // Several agents, or cloud sessions beside the local ones: one list, most recently active first (each scanner's
         // own order).
         if agents.count > 1 || found.contains(where: { $0.id.hasPrefix("cloud-") }) { found.sort { $0.lastActivity > $1.lastActivity } }
-        let fresh = applySeenReplies(found)
+        let previouslyBusy = Set(sessions.filter { $0.state == .working || $0.state == .needsApproval }.map(\.id))
+        let fresh = applySeenReplies(found, previouslyBusy: previouslyBusy)
         notifyOnTransitions(to: fresh)
         rememberTools(fresh)
         if let pendingLimit, announcement == nil { announceLimit(pendingLimit) }
@@ -666,14 +679,25 @@ final class SessionStore {
         var speech: (Announcement, TimeInterval)?
         let several = Self.severalActive(fresh)
         for session in fresh {
-            guard let before = previous[session.id], before != session.state else { continue }
+            let before: AgentState
+            if let existing = previous[session.id] {
+                guard existing != session.state else { continue }
+                before = existing
+            } else if Date.now.timeIntervalSince(session.lastActivity) < 60,
+                      session.state == .working || session.state == .needsApproval {
+                before = .idle
+            } else {
+                continue
+            }
             let title = session.title
+            let agent = agentPrefix(session)
             switch (before, session.state) {
             // With Claude Code's status a request can show up between two polls of a session last seen idle.
             case (.working, .needsApproval), (.waitingReply, .needsApproval), (.idle, .needsApproval):
                 sound = .approval
                 // A request outranks a finished job.
-                speech = (Announcement(kind: .needsYou, line: Self.ask(for: session), detail: several ? title : ""), 20)
+                let detail = [agent, !title.isEmpty ? title : nil].compactMap { $0 }.joined(separator: " · ")
+                speech = (Announcement(kind: .needsYou, line: Self.ask(for: session), detail: detail), 20)
             case (.idle, .working), (.waitingReply, .working):
                 // A new turn: the mascot says something to get going; underneath, what you asked.
                 if speech == nil {
@@ -688,12 +712,19 @@ final class SessionStore {
                 if speech == nil, let trouble {
                     // Underneath: what went wrong (the bubble leads with it), then the conversation's name when several
                     // are going, else what Claude said.
-                    let about = several && !title.isEmpty ? title : Self.gist(of: session.snippet)
+                    let about = [agent, (several && !title.isEmpty) ? title : Self.gist(of: session.snippet)]
+                        .compactMap { $0.flatMap { $0.isEmpty ? nil : $0 } }
+                        .joined(separator: " · ")
                     speech = (Announcement(kind: .doneBut(trouble), line: Self.doneBut(trouble), detail: about), 12)
                 } else if speech == nil {
-                    // Underneath: what Claude said it did; the conversation's name only when several are going.
-                    let line = several && !title.isEmpty ? "Done: \(title)" : (session.snippet.isEmpty ? "All done!" : "")
-                    speech = (Announcement(kind: .done, line: line, detail: Self.gist(of: session.snippet)), 10)
+                    // Underneath: agent (when multiple), conversation title (when several or no snippet), and summary gist.
+                    let gist = Self.gist(of: session.snippet)
+                    let detail = [
+                        agent,
+                        (!title.isEmpty && (several || session.snippet.isEmpty)) ? title : nil,
+                        gist.isEmpty ? nil : gist,
+                    ].compactMap { $0 }.joined(separator: " · ")
+                    speech = (Announcement(kind: .done, line: "", detail: detail), 10)
                 }
             default: break
             }

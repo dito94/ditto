@@ -164,6 +164,11 @@ actor SessionScanner {
     private static let editTools: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
     private static let alwaysAsk: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
 
+    /// Claude Desktop internal control/turn tools that run automatically without user permission prompts.
+    private static func isInternalTool(_ name: String) -> Bool {
+        name.hasPrefix("mcp__ccd_") || name == "mcp__terminal__read_terminal"
+    }
+
     // MARK: Scan
 
     /// The `limit` most recently active conversations written in the last `days`, and any Claude Code says is busy
@@ -291,7 +296,7 @@ actor SessionScanner {
             return idleFor > 900 ? .idle : .working
         case .toolPending(let name):
             if alwaysAsk.contains(name) { return .needsApproval }
-            let gated = permissionGated.contains(name) || name.hasPrefix("mcp__")
+            let gated = permissionGated.contains(name) || (name.hasPrefix("mcp__") && !Self.isInternalTool(name))
             let autoMode = summary.mode == "bypassPermissions" || summary.mode == "auto"
             let editsAutoApproved = summary.mode == "acceptEdits" && editTools.contains(name)
             if gated, !autoMode, !editsAutoApproved, idleFor > 15 { return .needsApproval }
@@ -488,6 +493,9 @@ actor SessionScanner {
                     if decodedAfterKind > 120 { break } // titre / snippet absents des 120 lignes suivantes : on abandonne
                 }
                 guard let entry = decode(line) else { continue }
+                if haveKind && !(entry.isConversation || entry.type == "ai-title" || entry.type == "custom-title") {
+                    decodedAfterKind -= 1
+                }
                 // The desktop app records the mode on each user prompt rather than as a `permission-mode` entry.
                 if summary.mode == nil, let mode = entry.permissionMode { summary.mode = mode }
                 switch entry.type {

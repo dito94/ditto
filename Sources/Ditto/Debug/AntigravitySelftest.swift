@@ -48,14 +48,59 @@ enum AntigravitySelftest {
         for c in cases {
             make(conversations.appending(path: "\(c.id).db"), steps: c.steps, names: c.id == "replied" ? [(1026, "claude-opus-4-6-thinking")] : [])
         }
-        makeSummaries(root.appending(path: "conversation_summaries.db"),
-                      rows: cases.map { ($0.id, $0.title, "[\"file:///Users/me/Code/app\"]", $0.parent) })
+        // Antigravity 2.x step_type=132 tool extraction, mid-turn planner/system steps, and summary status overrides.
+        let isoNow = ISO8601DateFormatter().string(from: now)
+        let toolPayload = { (name: String) -> [UInt8] in
+            field(5, message: field(4, message: field(2, bytes: Array(name.utf8))))
+        }
+        let plannerWithToolCalls = field(20, message: field(7, bytes: [1, 2, 3]))
+        let plannerReplyOnly = field(20, message: field(1, bytes: Array("All set!".utf8)))
+
+        let v2Cases: [(id: String, steps: [(kind: Int32, status: Int32, at: Date, payload: [UInt8]?)], title: String, runStatus: String, notFullyIdle: Int)] = [
+            ("v2-tool132-running", [
+                (14, 3, ago(30), nil),
+                (132, 2, ago(5), toolPayload("run_command")),
+            ], "Tool 132", "CASCADE_RUN_STATUS_RUNNING", 1),
+            ("v2-tool132-done", [
+                (14, 3, ago(30), nil),
+                (132, 3, ago(2), toolPayload("edit_file")),
+            ], "Tool 132 Done", "CASCADE_RUN_STATUS_RUNNING", 1),
+            ("v2-planner-tools", [
+                (14, 3, ago(30), nil),
+                (15, 3, ago(2), plannerWithToolCalls),
+            ], "Planner Tools", "CASCADE_RUN_STATUS_RUNNING", 1),
+            ("v2-system101", [
+                (14, 3, ago(30), nil),
+                (101, 3, ago(2), nil),
+            ], "System 101", "CASCADE_RUN_STATUS_RUNNING", 1),
+            ("v2-running-override", [
+                (14, 3, ago(30), nil),
+                (15, 3, ago(2), plannerReplyOnly),
+            ], "Running Override", "CASCADE_RUN_STATUS_RUNNING", 1),
+            ("v2-replied", [
+                (14, 3, ago(30), nil),
+                (15, 3, ago(10), plannerReplyOnly),
+            ], "V2 Replied", "CASCADE_RUN_STATUS_IDLE", 0),
+            ("v2-waiting-summary", [
+                (14, 3, ago(30), nil),
+                (15, 3, ago(10), plannerWithToolCalls),
+            ], "Waiting Summary", "CASCADE_RUN_STATUS_WAITING_FOR_USER", 1),
+        ]
+        for c in v2Cases {
+            makeV2(conversations.appending(path: "\(c.id).db"), steps: c.steps)
+        }
+        // Keep all existing cases + v2 cases in conversation_summaries (with status columns).
+        let summaryRows: [(id: String, title: String, uri: String, parent: String, status: String, nfi: Int, mod: String)] =
+            cases.map { ($0.id, $0.title, "[\"file:///Users/me/Code/app\"]", $0.parent,
+                         $0.id == "replied" ? "CASCADE_RUN_STATUS_IDLE" : "", 0, isoNow) }
+            + v2Cases.map { ($0.id, $0.title, "[\"file:///Users/me/Code/app\"]", "", $0.runStatus, $0.notFullyIdle, isoNow) }
+        makeSummaries(root.appending(path: "conversation_summaries.db"), rows: summaryRows)
         // A step left running in a database nobody has written for 20 minutes.
         make(conversations.appending(path: "stale.db"), steps: [Step(kind: 14, status: 3, at: ago(1300)), Step(kind: 21, status: 2, at: ago(1200))], names: [])
         try? FileManager.default.setAttributes([.modificationDate: ago(1200)], ofItemAtPath: conversations.appending(path: "stale.db").path)
 
         let scanner = AntigravityScanner(root: conversations, summaries: root.appending(path: "conversation_summaries.db"))
-        let found = await scanner.scan(now: now)
+        let found = await scanner.scan(now: now, limit: 30)
         func session(_ id: String) -> AgentSession? { found.first { $0.id == id } }
         out.check("working on a command", session("working-cmd")?.state == .working && session("working-cmd")?.pendingTool == "Bash")
         out.check("thinking: working, no tool", session("thinking")?.state == .working && session("thinking")?.pendingTool == nil)
@@ -70,6 +115,38 @@ enum AntigravitySelftest {
         out.check("titles and folder from the summaries", session("working-cmd")?.title == "Build it" && session("working-cmd")?.project == "app")
         out.check("task start = your newest message", session("working-cmd")?.taskStart.map { abs($0.timeIntervalSince(ago(60))) < 1 } == true)
         out.check("source is Antigravity", session("asks")?.source == .antigravity)
+
+        // Antigravity 2.x checks
+        out.check("v2 step 132 running extracts Bash", session("v2-tool132-running")?.state == .working && session("v2-tool132-running")?.pendingTool == "Bash")
+        out.check("v2 step 132 done stays working with Edit", session("v2-tool132-done")?.state == .working && session("v2-tool132-done")?.pendingTool == "Edit")
+        out.check("v2 planner with tool_calls stays working", session("v2-planner-tools")?.state == .working)
+        out.check("v2 step 101 stays working", session("v2-system101")?.state == .working)
+        out.check("v2 summary RUNNING overrides planner reply", session("v2-running-override")?.state == .working)
+        out.check("v2 planner without tool_calls + IDLE → waitingReply", session("v2-replied")?.state == .waitingReply)
+        out.check("v2 summary WAITING → needsApproval", session("v2-waiting-summary")?.state == .needsApproval)
+        out.check("v2 tool map covers Read/WebSearch/Agent/AskUserQuestion",
+                  AntigravityScanner.tool(forName: "read_file") == "Read"
+                  && AntigravityScanner.tool(forName: "search_web") == "WebSearch"
+                  && AntigravityScanner.tool(forName: "invoke_subagent") == "Agent"
+                  && AntigravityScanner.tool(forName: "ask_question") == "AskUserQuestion")
+
+        // WAL-mode live update check: cache on initial scan, then append to WAL without checkpointing.
+        let walURL = conversations.appending(path: "wal-live.db")
+        var walWriter: OpaquePointer?
+        if sqlite3_open(walURL.path, &walWriter) == SQLITE_OK, let walWriter {
+            sqlite3_exec(walWriter, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, step_payload blob);", nil, nil, nil)
+            let meta1 = field(1, message: field(1, varint: UInt64(ago(20).timeIntervalSince1970)) + field(2, varint: 0))
+            insert(walWriter, "INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (0, 14, 3, ?, NULL)", meta1)
+            let beforeWal = await scanner.scan(now: now, limit: 30).first { $0.id == "wal-live" }
+            let meta2 = field(1, message: field(1, varint: UInt64(ago(1).timeIntervalSince1970)) + field(2, varint: 0))
+            insert(walWriter, "INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (1, 132, 2, ?, ?)", meta2, toolPayload("search_web"))
+            let afterWal = await scanner.scan(now: now, limit: 30).first { $0.id == "wal-live" }
+            out.check("WAL uncheckpointed write invalidates cache & updates tool",
+                      beforeWal?.pendingTool == nil && afterWal?.state == .working && afterWal?.pendingTool == "WebSearch")
+            sqlite3_close(walWriter)
+        } else {
+            out.check("WAL uncheckpointed write invalidates cache & updates tool", false)
+        }
 
         var usage = AntigravityUsageReader(root: conversations, summaries: root.appending(path: "conversation_summaries.db"))
         let read = usage.records(since: ago(86400))
@@ -138,22 +215,40 @@ enum AntigravitySelftest {
         }
     }
 
-    private static func makeSummaries(_ url: URL, rows: [(String, String, String, String)]) {
+    private static func makeV2(_ url: URL, steps: [(kind: Int32, status: Int32, at: Date, payload: [UInt8]?)]) {
         var db: OpaquePointer?
         guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else { return }
         defer { sqlite3_close(db) }
-        sqlite3_exec(db, "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, workspace_uris text, parent_conversation_id text);", nil, nil, nil)
-        for row in rows {
-            sqlite3_exec(db, "INSERT INTO conversation_summaries VALUES ('\(row.0)', '\(row.1)', '\(row.2)', '\(row.3)');", nil, nil, nil)
+        sqlite3_exec(db, "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, step_payload blob);", nil, nil, nil)
+        for (index, step) in steps.enumerated() {
+            let meta = field(1, message: field(1, varint: UInt64(step.at.timeIntervalSince1970)) + field(2, varint: 0))
+            insert(db, "INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (\(index), \(step.kind), \(step.status), ?, ?)", meta, step.payload)
         }
     }
 
-    private static func insert(_ db: OpaquePointer, _ sql: String, _ blob: [UInt8]) {
+    private static func makeSummaries(_ url: URL, rows: [(id: String, title: String, uri: String, parent: String, status: String, nfi: Int, mod: String)]) {
+        var db: OpaquePointer?
+        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else { return }
+        defer { sqlite3_close(db) }
+        sqlite3_exec(db, "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, workspace_uris text, parent_conversation_id text, status text NOT NULL DEFAULT '', not_fully_idle integer NOT NULL DEFAULT 0, killed integer NOT NULL DEFAULT 0, last_modified_time text NOT NULL DEFAULT '');", nil, nil, nil)
+        for row in rows {
+            sqlite3_exec(db, "INSERT INTO conversation_summaries VALUES ('\(row.id)', '\(row.title)', '\(row.uri)', '\(row.parent)', '\(row.status)', \(row.nfi), 0, '\(row.mod)');", nil, nil, nil)
+        }
+    }
+
+    private static func insert(_ db: OpaquePointer, _ sql: String, _ blob: [UInt8], _ secondBlob: [UInt8]? = nil) {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(stmt) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_blob(stmt, 1, blob, Int32(blob.count), transient)
+        if sql.filter({ $0 == "?" }).count >= 2 {
+            if let secondBlob {
+                sqlite3_bind_blob(stmt, 2, secondBlob, Int32(secondBlob.count), transient)
+            } else {
+                sqlite3_bind_null(stmt, 2)
+            }
+        }
         sqlite3_step(stmt)
     }
 

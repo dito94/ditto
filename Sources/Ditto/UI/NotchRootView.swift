@@ -804,7 +804,9 @@ private struct SpeechPopup: View {
 
     /// The mascot's own words on top; what it's about (session, tool, result) underneath.
     private var headline: String {
-        LineDeck.shared.line(for: announcement, character: character) ?? announcement.line
+        if let spoken = LineDeck.shared.line(for: announcement, character: character) { return spoken }
+        if !announcement.line.isEmpty { return announcement.line }
+        return announcement.kind == .done ? "All done!" : ""
     }
 
     private var detail: String {

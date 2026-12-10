@@ -24,10 +24,22 @@ enum AvatarActivity: Hashable, CaseIterable {
         case "Task", "Agent", "Workflow":
             self = .delegate
         case let mcp? where mcp.hasPrefix("mcp__"):
-            // MCP : seuls les outils qui naviguent ou cherchent sur le web ont une mise en scène évidente.
             let name = mcp.lowercased()
             let webby = ["browser", "playwright", "chrome", "puppeteer", "fetch", "search", "web"]
-            self = webby.contains(where: name.contains) ? .web : .think
+            let terminal = ["run", "bash", "exec", "shell"]
+            let reader = ["read", "grep", "find", "list"]
+            let writer = ["edit", "write"]
+            if webby.contains(where: name.contains) {
+                self = .web
+            } else if terminal.contains(where: name.contains) {
+                self = .run
+            } else if reader.contains(where: name.contains) {
+                self = .read
+            } else if writer.contains(where: name.contains) {
+                self = .write
+            } else {
+                self = .think
+            }
         default:
             // Aucun outil (il rédige sa réponse), TodoWrite, Skill, outil inconnu… : il réfléchit.
             self = .think
