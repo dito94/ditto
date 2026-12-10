@@ -114,7 +114,7 @@ enum ExpandedLayout {
     static let statsRowHeight: CGFloat = 38
     static let chartHeight: CGFloat = 92
     static let noteHeight: CGFloat = 14
-    static let rowHeight: CGFloat = 52
+    static let rowHeight: CGFloat = 34
     static let footerHeight: CGFloat = 18
     static let spacing: CGFloat = 10
     static let bottomPadding: CGFloat = 26

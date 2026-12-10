@@ -25,11 +25,14 @@ struct PanelBackground<S: Shape>: View {
         if Reveal.instant {
             shape.fill(Color(white: 0.13))
         } else if #available(macOS 26.0, *) {
-            // Teinte sombre : garde le texte lisible sur fond clair et rappelle le noir du notch.
-            Color.clear.glassEffect(.regular.tint(.black.opacity(0.5)), in: shape)
+            // Teinte sombre renforcée : garde le texte lisible sur fond blanc/chargé tout en conservant le Liquid Glass.
+            ZStack {
+                Color.clear.glassEffect(.regular.tint(.black.opacity(0.75)), in: shape)
+                shape.fill(Color(white: 0.04).opacity(0.52))
+            }
         } else {
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(.black.opacity(0.35)))
+            shape.fill(.thinMaterial)
+                .overlay(shape.fill(Color(white: 0.04).opacity(0.68)))
         }
     }
 }

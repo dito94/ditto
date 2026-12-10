@@ -353,7 +353,7 @@ struct QuotaRow: View {
     }
 }
 
-/// Compact 2-column row for Claude and Codex quota cards, matching `AntigravityGroupRow`'s half-width grid.
+/// Compact 2-column row for Claude and Codex quota bars, matching `AntigravityGroupRow`'s half-width grid.
 /// A single-item row spans the full width cleanly.
 struct QuotaPairRow: View {
     let pair: [UsageRow]
@@ -363,7 +363,7 @@ struct QuotaPairRow: View {
     @Environment(\.t) private var t
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 20) {
             ForEach(Array(pair.prefix(2))) { row in
                 quotaCell(row)
             }
@@ -374,7 +374,7 @@ struct QuotaPairRow: View {
     private func quotaCell(_ row: UsageRow) -> some View {
         let isCodex = CodexLimits.isCodex(rowID: row.id)
         let dotColor = isCodex ? CodexLimits.tint : ModelPalette.accent
-        let label: (name: String, badge: String?) = {
+        let label: (name: String, windowSuffix: String?) = {
             if isCodex {
                 let name = row.title.isEmpty ? "Codex" : row.title
                 return (name, CodexLimits.shortLabel(ofRow: row.id))
@@ -389,12 +389,12 @@ struct QuotaPairRow: View {
         let readingDate = readAt(row.id)
         let helpTitle = isCodex
             ? CodexLimits.title(of: row, t: t)
-            : [label.name, label.badge].compactMap { $0 }.joined(separator: " ")
+            : [label.name, label.windowSuffix].compactMap { $0 }.joined(separator: " ")
 
-        return LimitCard(
+        return LimitRowItem(
             accent: dotColor,
             name: label.name,
-            windowBadge: label.badge,
+            windowSuffix: label.windowSuffix,
             percent: row.percent,
             resetsAt: row.resetsAt,
             pace: rowPace,
@@ -415,7 +415,7 @@ struct QuotaPairRow: View {
     }
 }
 
-/// Compact 2-column row for Gemini quota cards (`Gemini` `5h`, `Gemini` `7d`) showing % used and reset countdown.
+/// Compact 2-column row for Gemini quota bars (`Gemini 5h`, `Gemini 7d`) showing % used and reset countdown.
 struct AntigravityGroupRow: View {
     let group: AntigravityQuotaReading.Group
     let revealed: Bool
@@ -424,12 +424,12 @@ struct AntigravityGroupRow: View {
 
     var body: some View {
         let buckets = Array(group.buckets.prefix(2))
-        HStack(spacing: 8) {
+        HStack(spacing: 20) {
             ForEach(buckets) { bucket in
-                LimitCard(
+                LimitRowItem(
                     accent: AntigravityLimits.tint,
                     name: group.shortName,
-                    windowBadge: AntigravityLimits.shortWindowLabel(bucket.window),
+                    windowSuffix: AntigravityLimits.shortWindowLabel(bucket.window),
                     percent: bucket.usedPercent,
                     resetsAt: bucket.resetsAt,
                     pace: nil,
@@ -461,11 +461,11 @@ struct AntigravityGroupRow: View {
     }
 }
 
-/// Glass-dark card for a single model/window limit in the expanded panel.
-private struct LimitCard: View {
+/// Frameless, minimalistic row for a single model/window limit in the expanded panel.
+private struct LimitRowItem: View {
     let accent: Color
     let name: String
-    let windowBadge: String?
+    let windowSuffix: String?
     let percent: Double
     let resetsAt: Date?
     let pace: PaceForecast?
@@ -476,34 +476,27 @@ private struct LimitCard: View {
     var body: some View {
         let level = UsageLevel(percent: percent)
         let percentInt = Int(percent.rounded())
-        let borderColor: Color = switch level {
-        case .calm: .white.opacity(0.09)
-        case .warning: UsageLevel.warning.color.opacity(0.32)
-        case .critical: UsageLevel.critical.color.opacity(0.45)
-        }
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
-        VStack(spacing: 4) {
-            HStack(alignment: .center, spacing: 5) {
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Circle()
                     .fill(accent)
-                    .frame(width: 6, height: 6)
-                    .shadow(color: accent.opacity(0.5), radius: 2.5)
+                    .frame(width: 5.5, height: 5.5)
+                    .shadow(color: accent.opacity(0.45), radius: 2)
+                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 1 }
                 Text(name)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
-                if let windowBadge, !windowBadge.isEmpty {
-                    Text(windowBadge)
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.68))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(.white.opacity(0.09), in: Capsule())
+                if let windowSuffix, !windowSuffix.isEmpty {
+                    Text(windowSuffix)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.45))
                         .fixedSize()
                 }
                 Spacer(minLength: 4)
+                metaText(percentInt: percentInt)
                 Text("\(percentInt)%")
                     .font(.system(size: 12.5, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(level.color)
@@ -514,9 +507,7 @@ private struct LimitCard: View {
 
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(.white.opacity(0.09))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.05), lineWidth: 0.5))
+                    Capsule().fill(.white.opacity(0.11))
                     if let pace, revealed, pace.atReset > percent {
                         Capsule()
                             .fill(UsageLevel(percent: pace.atReset).color.opacity(0.24))
@@ -524,68 +515,48 @@ private struct LimitCard: View {
                     }
                     if percentInt > 0 {
                         Capsule()
-                            .fill(LinearGradient(colors: [level.color.opacity(0.78), level.color], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: proxy.size.width * (revealed ? min(max(percent / 100, 0.025), 1) : 0))
-                            .shadow(color: level.color.opacity(0.35), radius: 3, y: 0)
+                            .fill(LinearGradient(colors: [level.color.opacity(0.82), level.color], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: proxy.size.width * (revealed ? min(max(percent / 100, 0.02), 1) : 0))
+                            .shadow(color: level.color.opacity(0.28), radius: 2.5, y: 0)
                             .animation(.smooth(duration: 0.35), value: revealed)
                             .animation(.smooth(duration: 0.6), value: percent)
                     }
                 }
             }
-            .frame(height: 5)
+            .frame(height: 4.5)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: ExpandedLayout.rowHeight)
+    }
 
-            HStack(spacing: 4) {
-                if let resetsAt {
-                    TimelineView(.periodic(from: .now, by: 15)) { context in
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 7.5, weight: .semibold))
-                            Text(AntigravityGroupRow.compactRemaining(until: resetsAt, from: context.date))
-                        }
+    @ViewBuilder
+    private func metaText(percentInt: Int) -> some View {
+        if let pace, pace.runsOut {
+            Text(pace.fullAt.map { "~\(t.time($0))" } ?? pace.short(t.time))
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(UsageLevel.warning.color)
+                .lineLimit(1)
+        } else if let resetsAt {
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Text(AntigravityGroupRow.compactRemaining(until: resetsAt, from: context.date))
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(1)
+            }
+        } else if let readAt {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                if context.date.timeIntervalSince(readAt) > 30 * 60 {
+                    Text(AgeText.phrase(from: readAt, to: context.date, t: t))
+                        .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.45))
-                        .lineLimit(1)
-                    }
-                } else if percentInt == 0 {
-                    Text("Ready")
-                        .foregroundStyle(.white.opacity(0.32))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if let pace {
-                    Text(pace.short(t.time))
-                        .font(.system(size: 9.5, weight: pace.runsOut ? .semibold : .regular))
-                        .foregroundStyle(pace.runsOut ? UsageLevel.warning.color : .white.opacity(0.45))
-                        .lineLimit(1)
-                } else if let readAt {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        if context.date.timeIntervalSince(readAt) > 30 * 60 {
-                            Text(AgeText.phrase(from: readAt, to: context.date, t: t))
-                                .foregroundStyle(.white.opacity(0.38))
-                                .lineLimit(1)
-                        } else {
-                            Text("\(max(0, 100 - percentInt))% left")
-                                .foregroundStyle(.white.opacity(0.35))
-                                .lineLimit(1)
-                        }
-                    }
-                } else {
-                    Text("\(max(0, 100 - percentInt))% left")
-                        .foregroundStyle(.white.opacity(0.35))
                         .lineLimit(1)
                 }
             }
-            .font(.system(size: 9.5).monospacedDigit())
+        } else if percentInt == 0 {
+            Text("Ready")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.30))
+                .lineLimit(1)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .frame(height: ExpandedLayout.rowHeight)
-        .background {
-            shape.fill(.white.opacity(0.055))
-                .overlay(
-                    shape.fill(LinearGradient(colors: [accent.opacity(0.08), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
-                )
-        }
-        .overlay(shape.strokeBorder(borderColor, lineWidth: 0.75))
     }
 }
