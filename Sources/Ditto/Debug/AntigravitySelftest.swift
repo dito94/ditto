@@ -182,6 +182,20 @@ enum AntigravitySelftest {
         out.check("its project: the workspace folder, keyed like Claude Code's", call?.project == "-Users-me-Code-app" && read.projects["-Users-me-Code-app"] == "app")
         out.check("priced as Opus 4.6", Pricing.info(for: call?.modelID ?? "").displayName == "Opus 4.6")
         out.check("GPT-5.6 Luna and Gemini 3.1 Pro priced", Pricing.info(for: "gpt-5.6-luna").isPriced && Pricing.info(for: "gemini-3.1-pro-high").displayName == "Gemini 3.1 Pro")
+        // Gemini 4's named models, under every id Antigravity gives them.
+        let gemini4: [(ids: [String], name: String, rates: [Double])] = [
+            (["gemini-4-hydrogen", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-tiered-high"], "Gemini 4 Hydrogen", [1.5, 7.5, 0.075]),
+            (["gemini-4-neon", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"], "Gemini 4 Neon", [3, 15, 0.15]),
+            (["gemini-4-carbon"], "Gemini 4 Carbon", [4, 20, 0.2]),
+        ]
+        for model in gemini4 {
+            let infos = model.ids.map { Pricing.info(for: $0) }
+            out.check("\(model.name) priced", infos.allSatisfy { info in
+                info.isPriced && info.displayName == model.name
+                    && zip([info.rates.input, info.rates.output, info.rates.cacheRead], model.rates).allSatisfy { abs($0 - $1) < 1e-9 }
+            })
+        }
+        out.check("an unknown Gemini 4 model stays marked as not priced", !Pricing.info(for: "gemini-4-xenon-high").isPriced)
 
         let refNow = Date(timeIntervalSince1970: 1_796_640_000)
         let future5h = ISO8601DateFormatter().string(from: refNow.addingTimeInterval(4 * 3600 + 9 * 60))

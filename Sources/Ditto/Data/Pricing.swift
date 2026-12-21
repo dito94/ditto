@@ -135,6 +135,16 @@ enum Pricing {
         case "gemini":
             let tier = words.contains("flash") ? (words.contains("lite") ? "Flash-Lite" : "Flash") : words.contains("pro") ? "Pro" : variant.capitalized
             let name = "Gemini \(version) \(tier)"
+            // Gemini 4 goes by names instead, at one price whatever the thinking level ("-high", "-xhigh", "-tiered-high");
+            // cached input at a twentieth (aistudio.google.com/docs/pricing, 2026-12-21).
+            if version.hasPrefix("4") {
+                switch tier {
+                case "Carbon": return info("gemini", name, 4, 20, cached: 0.2)
+                case "Neon": return info("gemini", name, 3, 15, cached: 0.15)
+                case "Hydrogen": return info("gemini", name, 1.5, 7.5, cached: 0.075)
+                default: return info("gemini", name, 2, 12, priced: false)
+                }
+            }
             switch tier {
             case "Pro": return version.hasPrefix("2") ? info("gemini", name, 1.25, 10) : info("gemini", name, 2, 12)
             case "Flash-Lite": return info("gemini", name, 0.25, 1.5)
