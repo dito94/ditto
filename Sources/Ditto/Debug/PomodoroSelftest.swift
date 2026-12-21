@@ -91,6 +91,52 @@ enum PomodoroSelftest {
         store.stop()
         check("stop preserves stats", !store.isActive && store.todayCompletedRounds == 4 && store.todayFocusedSeconds == (25 + 3 * 50) * 60)
 
+        // 9. A skipped round: the last one still ends the session, with what was really done.
+        let skipping = PomodoroStore(persist: false)
+        var said: [(String, String)] = []
+        skipping.announce = { line, detail in said.append((line, detail)) }
+        skipping.updateCustom(focusMinutes: 30, breakMinutes: 5, totalRounds: 3)
+        skipping.start(at: t0)
+        skipping.skipPhase(at: t0) // round 1 skipped -> break
+        check("skipped focus -> break, not counted", skipping.phase == .breakTime && skipping.completedRounds == 0 && skipping.currentRound == 1)
+        check("skipped round marked, break on the next one", skipping.mark(ofRound: 1) == .skipped && skipping.mark(ofRound: 2) == .active
+              && skipping.mark(ofRound: 3) == .upcoming)
+        cursor = t0.addingTimeInterval(5 * 60)
+        skipping.tick(at: cursor) // -> round 2
+        cursor = cursor.addingTimeInterval(30 * 60)
+        skipping.tick(at: cursor) // round 2 done -> break
+        check("marks after a skip and a round", skipping.mark(ofRound: 1) == .skipped && skipping.mark(ofRound: 2) == .done && skipping.mark(ofRound: 3) == .active)
+        cursor = cursor.addingTimeInterval(5 * 60)
+        skipping.tick(at: cursor) // -> round 3
+        check("last round says Done", skipping.nextTransitionLabel(at: cursor).hasPrefix("Done at"), skipping.nextTransitionLabel(at: cursor))
+        cursor = cursor.addingTimeInterval(30 * 60)
+        skipping.tick(at: cursor)
+        check("last round ends the session after a skip", skipping.phase == .idle)
+        check("summary counts the rounds done", said.last?.0 == "Session done — 2 of 3 rounds", said.last?.0 ?? "none")
+        check("summary counts the time focused", said.last?.1.contains("1h focused") == true, said.last?.1 ?? "none")
+
+        // 10. Fewer rounds chosen during a break: the round just done was the last, it isn't run again.
+        skipping.start(at: t0)
+        cursor = t0.addingTimeInterval(30 * 60)
+        skipping.tick(at: cursor) // round 1 done -> break
+        skipping.setTotalRounds(1)
+        check("break after the last round says Done", skipping.nextTransitionLabel(at: cursor).hasPrefix("Done at"))
+        cursor = cursor.addingTimeInterval(5 * 60)
+        skipping.tick(at: cursor)
+        check("rounds lowered in a break: session over", skipping.phase == .idle, "\(skipping.phase)")
+
+        // 11. Preset switched between rounds: the session's total adds up each round's own length.
+        skipping.updateCustom(focusMinutes: 30, breakMinutes: 5, totalRounds: 2)
+        skipping.start(at: t0)
+        cursor = t0.addingTimeInterval(30 * 60)
+        skipping.tick(at: cursor) // 30 min done -> break
+        skipping.selectPreset(.standard25, at: cursor)
+        cursor = cursor.addingTimeInterval(5 * 60)
+        skipping.tick(at: cursor) // -> round 2 (25 min)
+        cursor = cursor.addingTimeInterval(25 * 60)
+        skipping.tick(at: cursor)
+        check("total over two presets", said.last?.0 == "All 2 rounds done!" && said.last?.1.contains("55m focused") == true, said.last?.1 ?? "none")
+
         return (lines, passed)
     }
 }

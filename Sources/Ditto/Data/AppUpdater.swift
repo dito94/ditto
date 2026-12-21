@@ -126,7 +126,9 @@ enum UpdateCrypto {
 }
 
 enum UpdateStaging {
-    static func extractAndValidate(archiveURL: URL, expectedBundleID: String = "dev.clawdio.notch") throws -> URL {
+    /// Unpacks a downloaded archive and checks that what's inside is Ditto — and, given `expectedVersion`, the version the
+    /// signed manifest announced: an older app under a newer number would be installed again at every check.
+    static func extractAndValidate(archiveURL: URL, expectedBundleID: String = "dev.clawdio.notch", expectedVersion: String? = nil) throws -> URL {
         let fm = FileManager.default
         let stagingDir = fm.temporaryDirectory.appendingPathComponent("ditto-update-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
@@ -136,14 +138,7 @@ enum UpdateStaging {
                 let mountDir = stagingDir.appendingPathComponent("mnt", isDirectory: true)
                 try fm.createDirectory(at: mountDir, withIntermediateDirectories: true)
                 defer {
-                    let detach = Process()
-                    detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-                    detach.arguments = ["detach", mountDir.path, "-force", "-quiet"]
-                    detach.standardInput = FileHandle.nullDevice
-                    detach.standardOutput = FileHandle.nullDevice
-                    detach.standardError = FileHandle.nullDevice
-                    try? detach.run()
-                    detach.waitUntilExit()
+                    ChildProcess.run("/usr/bin/hdiutil", ["detach", mountDir.path, "-force", "-quiet"])
                     try? fm.removeItem(at: mountDir)
                 }
 
@@ -211,16 +206,15 @@ enum UpdateStaging {
             else {
                 throw UpdateError.invalidBundle("Unexpected bundle identifier")
             }
+            if let expectedVersion {
+                let version = plist["CFBundleShortVersionString"] as? String ?? "none"
+                guard let found = AppVersion(version), found == AppVersion(expectedVersion) else {
+                    throw UpdateError.invalidBundle("Version \(version) instead of \(expectedVersion)")
+                }
+            }
 
             // Strip quarantine attribute if present so relaunch isn't blocked.
-            let xattr = Process()
-            xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-            xattr.arguments = ["-dr", "com.apple.quarantine", appURL.path]
-            xattr.standardInput = FileHandle.nullDevice
-            xattr.standardOutput = FileHandle.nullDevice
-            xattr.standardError = FileHandle.nullDevice
-            try? xattr.run()
-            xattr.waitUntilExit()
+            ChildProcess.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", appURL.path])
 
             return appURL
         } catch {
@@ -228,6 +222,37 @@ enum UpdateStaging {
             throw error
         }
     }
+
+    /// Puts the staged app in the installed one's place once Ditto (`$1`) has quit, and opens it. Whatever goes wrong,
+    /// there is a Ditto in place and running again at the end. Arguments: pid, staged app, installed app, staging folder.
+    static let relauncher = """
+    PID="$1"
+    STAGED="$2"
+    TARGET="$3"
+    STAGING_ROOT="$4"
+    BACKUP="${TARGET}.backup.${PID}"
+    i=0
+    while kill -0 "$PID" 2>/dev/null; do
+        # Still running after 15 s: never swap the app under it. It tries again at its next check.
+        if [ "$i" -ge 60 ]; then rm -rf "$STAGING_ROOT"; exit 1; fi
+        sleep 0.25
+        i=$((i + 1))
+    done
+    STATUS=1
+    rm -rf "$BACKUP"
+    if [ ! -e "$TARGET" ] || mv "$TARGET" "$BACKUP"; then
+        if mv "$STAGED" "$TARGET"; then
+            STATUS=0
+            rm -rf "$BACKUP"
+        elif [ -e "$BACKUP" ]; then
+            rm -rf "$TARGET"
+            mv "$BACKUP" "$TARGET"
+        fi
+    fi
+    rm -rf "$STAGING_ROOT"
+    open "$TARGET"
+    exit $STATUS
+    """
 }
 
 @MainActor @Observable
@@ -311,11 +336,13 @@ final class AppUpdater {
             return
         }
         guard !inFlight else { return }
-        if case .readyToInstall(_, let stagedApp) = status, !userInitiated {
-            if autoUpdate && !PomodoroStore.shared.isActive {
-                applyStagedUpdate(stagedApp)
+        // One is downloaded already (macOS clears old temporary files: then it is fetched again).
+        if case .readyToInstall(_, let stagedApp) = status {
+            if FileManager.default.fileExists(atPath: stagedApp.path) {
+                if !userInitiated, autoUpdate, !PomodoroStore.shared.isActive { applyStagedUpdate(stagedApp) }
+                return
             }
-            return
+            status = .idle
         }
 
         inFlight = true
@@ -339,10 +366,6 @@ final class AppUpdater {
                 throw UpdateError.invalidManifest
             }
             guard http.statusCode == 200 else {
-                if http.statusCode == 404 && !userInitiated {
-                    status = .idle
-                    return
-                }
                 throw UpdateError.badStatus(http.statusCode)
             }
 
@@ -364,15 +387,15 @@ final class AppUpdater {
         } catch {
             if userInitiated {
                 status = .failed(error.localizedDescription)
-            } else {
-                status = .idle
+            } else if pendingManifest == nil {
+                status = .idle // (an update already found stays offered)
             }
         }
     }
 
     func installPending() async {
         switch status {
-        case .readyToInstall(_, let stagedApp):
+        case .readyToInstall(_, let stagedApp) where FileManager.default.fileExists(atPath: stagedApp.path):
             applyStagedUpdate(stagedApp)
         case .available(let manifest):
             guard !inFlight else { return }
@@ -430,7 +453,7 @@ final class AppUpdater {
                 ) else {
                     throw UpdateError.invalidSignature
                 }
-                return try UpdateStaging.extractAndValidate(archiveURL: tempArchive)
+                return try UpdateStaging.extractAndValidate(archiveURL: tempArchive, expectedVersion: manifest.version)
             }.value
 
             status = .readyToInstall(manifest, stagedApp)
@@ -463,34 +486,9 @@ final class AppUpdater {
         let pid = String(ProcessInfo.processInfo.processIdentifier)
         let stagingRoot = stagedApp.deletingLastPathComponent()
 
-        let script = """
-        PID="$1"
-        STAGED="$2"
-        TARGET="$3"
-        STAGING_ROOT="$4"
-        BACKUP="${TARGET}.backup.${PID}"
-        i=0
-        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 60 ]; do
-            sleep 0.25
-            i=$((i + 1))
-        done
-        rm -rf "$BACKUP"
-        if [ -e "$TARGET" ]; then
-            mv "$TARGET" "$BACKUP" || exit 1
-        fi
-        if mv "$STAGED" "$TARGET"; then
-            rm -rf "$BACKUP" "$STAGING_ROOT"
-            open "$TARGET"
-        else
-            [ -e "$BACKUP" ] && mv "$BACKUP" "$TARGET"
-            rm -rf "$STAGING_ROOT"
-            exit 1
-        fi
-        """
-
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-        helper.arguments = ["-c", script, "ditto-updater", pid, stagedApp.path, targetURL.path, stagingRoot.path]
+        helper.arguments = ["-c", UpdateStaging.relauncher, "ditto-updater", pid, stagedApp.path, targetURL.path, stagingRoot.path]
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice

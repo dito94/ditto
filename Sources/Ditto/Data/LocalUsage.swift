@@ -154,11 +154,14 @@ struct UsageStats: Equatable {
             self.perDay = Dictionary(uniqueKeysWithValues: dayList.map { ($0, DayTotal(day: $0)) })
         }
 
-        mutating func add(day: Date, date: Date, info: ModelInfo, projectKey: String,
+        /// `oneCall`: these are one model call's tokens, so its prompt's length is known (some prices depend on it), not
+        /// a day's or a turn's added up.
+        mutating func add(day: Date, date: Date, info: ModelInfo, projectKey: String, oneCall: Bool,
                           input: Int, output: Int, cacheRead: Int, write5m: Int, write1h: Int) {
             guard perDay[day] != nil else { return }
-            let cost = info.rates.cost(input: input, output: output, cacheRead: cacheRead, write5m: write5m, write1h: write1h)
             let fresh = input + write5m + write1h
+            let rates = oneCall ? info.rates(forPrompt: fresh + cacheRead) : info.rates
+            let cost = rates.cost(input: input, output: output, cacheRead: cacheRead, write5m: write5m, write1h: write1h)
             let total = fresh + output + cacheRead
 
             perDay[day]?.cost += cost
@@ -212,7 +215,7 @@ struct UsageStats: Equatable {
                 modelInfos[record.modelID] = resolved
                 return resolved
             }()
-            acc.add(day: record.day, date: record.date, info: info, projectKey: record.project,
+            acc.add(day: record.day, date: record.date, info: info, projectKey: record.project, oneCall: false,
                     input: record.input, output: record.output, cacheRead: record.cacheRead,
                     write5m: record.write5m, write1h: record.write1h)
         }
@@ -234,7 +237,7 @@ struct UsageStats: Equatable {
             let info = modelInfos[Int(rec.modelIndex)]
             let day = Date(timeIntervalSinceReferenceDate: rec.dayStart)
             let date = Date(timeIntervalSinceReferenceDate: rec.timestamp)
-            acc.add(day: day, date: date, info: info, projectKey: projectKeys[Int(entry.projectIndex)],
+            acc.add(day: day, date: date, info: info, projectKey: projectKeys[Int(entry.projectIndex)], oneCall: !entry.isCloud,
                     input: Int(rec.input), output: Int(rec.output), cacheRead: Int(rec.cacheRead),
                     write5m: Int(rec.write5m), write1h: Int(rec.write1h))
         }
@@ -245,7 +248,7 @@ struct UsageStats: Equatable {
                 extraModelInfos[bucket.modelID] = resolved
                 return resolved
             }()
-            acc.add(day: bucket.day, date: bucket.latestDate, info: info, projectKey: bucket.project,
+            acc.add(day: bucket.day, date: bucket.latestDate, info: info, projectKey: bucket.project, oneCall: false,
                     input: bucket.input, output: bucket.output, cacheRead: bucket.cacheRead,
                     write5m: bucket.write5m, write1h: bucket.write1h)
         }
@@ -301,7 +304,11 @@ actor LogScanner {
     private var lastScanKey: ScanKey?
     private var lastStats: UsageStats?
     private let decoder = JSONDecoder()
-    private let calendar = Calendar.current
+    /// The calendar the cached days were cut with (`followTimeZone`).
+    private var calendar = Calendar.current
+    /// Read since the disk cache was last written, and when that was.
+    private var unsaved = false
+    private var lastSave = Date.distantPast
     private let isoFraction: ISO8601DateFormatter
     private let isoPlain = ISO8601DateFormatter()
 
@@ -318,6 +325,18 @@ actor LogScanner {
         self.cacheFile = cacheFile
         isoFraction = ISO8601DateFormatter()
         isoFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    }
+
+    /// Everything read so far is filed under the day it fell on in the Mac's time zone. Another zone (you travelled),
+    /// other days: read again, as a relaunch would, or those calls match no day of the chart and drop out.
+    private func followTimeZone() {
+        let current = Calendar.current
+        guard current.timeZone.identifier != calendar.timeZone.identifier else { return }
+        calendar = current
+        cache = [:]
+        codex = CodexUsageReader()
+        antigravity = AntigravityUsageReader()
+        lastStats = nil
     }
 
     private func internModel(_ id: String) -> UInt16 {
@@ -346,7 +365,8 @@ actor LogScanner {
             loadDiskCache()
         }
 
-        let calendar = Calendar.current
+        followTimeZone()
+
         let todayStart = calendar.startOfDay(for: now)
         let cutoff = Self.cutoff(days: days, now: now)
 
@@ -418,7 +438,14 @@ actor LogScanner {
             if cache.count != beforeCount { dirty = true }
         }
 
-        if dirty { saveDiskCache() }
+        // A few MB, written whole: at most every 5 minutes, not at each scan while a conversation grows. What a quit loses
+        // is read again from the logs at the next launch.
+        if dirty { unsaved = true }
+        if unsaved, abs(Date.now.timeIntervalSince(lastSave)) > 300 {
+            saveDiskCache()
+            unsaved = false
+            lastSave = .now
+        }
         if parsedFiles > 5 { malloc_zone_pressure_relief(nil, 0) }
 
         let key = ScanKey(days: days, todayStart: todayStart, agents: agents,
@@ -955,7 +982,7 @@ actor LogScanner {
         var w = BinaryWriter()
         w.writeBytes(Self.cacheMagic)
         w.write(Self.cacheVersion)
-        w.writeString(TimeZone.current.identifier)
+        w.writeString(calendar.timeZone.identifier)
 
         w.write(UInt32(modelTable.count))
         for m in modelTable { w.writeString(m) }
@@ -1032,7 +1059,13 @@ enum ClaudePaths {
         let home = FileManager.default.homeDirectoryForCurrentUser
         dirs.append(home.appending(path: ".claude/projects"))
         dirs.append(home.appending(path: ".config/claude/projects"))
-        return dirs
+        return distinct(dirs)
+    }
+
+    /// Each folder once, whatever it is called (CLAUDE_CONFIG_DIR may name the usual one, or a link to it).
+    static func distinct(_ folders: [URL]) -> [URL] {
+        var seen = Set<String>()
+        return folders.filter { seen.insert($0.resolvingSymlinksInPath().standardizedFileURL.path).inserted }
     }
 
     /// Nom de repli quand aucun `cwd` n'est connu : "-Users-noah-Dev-mon-app" → "app" (le chemin encodé est ambigu).

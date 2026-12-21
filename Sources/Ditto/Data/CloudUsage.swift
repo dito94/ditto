@@ -163,11 +163,16 @@ actor CloudUsage {
                 note(status)
                 return false
             }
+            let before = session.cursor
             for event in events {
                 if let sequence = event["sequence_num"] { session.cursor = "\(sequence)" }
                 Self.apply(event, to: &session, id: id)
             }
-            if let next = page["next_cursor"], !(next is NSNull), !"\(next)".isEmpty { continue }
+            if let next = page["next_cursor"], !(next is NSNull), !"\(next)".isEmpty {
+                // More to read, but nothing to move on by: the same page would come back again and again.
+                if session.cursor == before { return false }
+                continue
+            }
             return true
         }
         return false

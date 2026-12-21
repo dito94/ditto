@@ -19,6 +19,10 @@ actor CloudSessions {
     private var lastRead = Date.distantPast
     private var backoffUntil = Date.distantPast
     private var reading = false
+    /// When the list was last really read. Without one for `keepFor` (offline, signed out), what it said is dropped: a
+    /// session last seen at work would otherwise keep the mascot working for as long as that lasts.
+    private var lastGood = Date.distantPast
+    private static let keepFor: TimeInterval = 600
 
     init(fetch: CloudUsage.Fetch? = nil) {
         self.fetch = fetch ?? CloudUsage.liveFetch
@@ -30,6 +34,7 @@ actor CloudSessions {
             reading = true
             Task { await self.read() }
         }
+        if !cached.isEmpty, now.timeIntervalSince(lastGood) > Self.keepFor { cached = [] }
         return cached
     }
 
@@ -65,6 +70,7 @@ actor CloudSessions {
             if let session = Self.session(item, tool: tool, now: now) { found.append(session) }
         }
         cached = found
+        lastGood = .now
     }
 
     /// A cloud session this Mac doesn't already follow, and not over.

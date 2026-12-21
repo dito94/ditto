@@ -59,6 +59,19 @@ struct UsageSnapshot: Equatable, Codable {
         return missing.isEmpty ? self : UsageSnapshot(rows: rows + missing, plan: plan ?? older.plan, fetchedAt: fetchedAt)
     }
 
+    /// A local copy, completed with what it doesn't say but the reading before it did: the desktop app's samples name
+    /// neither the windows' ends nor the plan. A window still running (and not used less than before: the same one)
+    /// keeps its end, so its countdown, the pace and the limit alerts carry on until the next live reading.
+    func completed(from older: UsageSnapshot?, now: Date = .now) -> UsageSnapshot {
+        guard let older else { return self }
+        let filled = rows.map { row in
+            guard row.resetsAt == nil, let known = older.rows.first(where: { $0.id == row.id }),
+                  let end = known.resetsAt, end > now, row.percent >= known.percent - 1 else { return row }
+            return UsageRow(id: row.id, title: row.title, percent: row.percent, resetsAt: end, severity: row.severity ?? known.severity)
+        }
+        return UsageSnapshot(rows: filled, plan: plan ?? older.plan, fetchedAt: fetchedAt).keepingRows(from: older)
+    }
+
     /// Source for the Claude desktop app: it samples plan usage into
     /// ~/Library/Application Support/Claude/plan-usage-history.json (`fh` = 5h %, `sd` = 7d %).
     static func fromDesktopApp() -> UsageSnapshot? {
@@ -318,14 +331,23 @@ final class UsageModel {
                 let parts = group.buckets.map { "\(AntigravityLimits.shortWindowLabel($0.window)) \(Int($0.usedPercent.rounded()))%" }
                 return "\(group.shortName) " + parts.joined(separator: ", ")
             }.joined(separator: "; ")
-            Self.diag("antigravity limits: \(summary)")
+            noteAntigravity(summary)
             if rowCount != before { onLayoutChange?() }
         case .noCLI:
             nextAntigravityRead = Date.now.addingTimeInterval(1800)
         case .failed(let why):
-            Self.diag("antigravity limits: \(why)")
+            noteAntigravity(why)
             nextAntigravityRead = Date.now.addingTimeInterval(300)
         }
+    }
+
+    @ObservationIgnored private var lastAntigravityNote = ""
+
+    /// Logged when it changes only: a reading every 5 minutes would push everything else out of a 256 KB log.
+    private func noteAntigravity(_ note: String) {
+        guard note != lastAntigravityNote else { return }
+        lastAntigravityNote = note
+        Self.diag("antigravity limits: \(note)")
     }
 
     /// Codex's own figures (`CodexAppServer`): when the next reading is due, and one is under way.
@@ -584,10 +606,12 @@ final class UsageModel {
         // Show the newest numbers available, whatever their source (each carries the time it was taken).
         let local = [UsageSnapshot.fromStatusLine(), UsageSnapshot.fromDesktopApp()].compactMap { $0 }
         // `>=`: the same sample can lose its 5-hour row once that window is over.
-        if let newest = local.max(by: { $0.fetchedAt < $1.fetchedAt }), newest.keepingRows(from: snapshot) != snapshot,
-           newest.fetchedAt >= snapshot?.fetchedAt ?? .distantPast {
-            Self.diag("usage from local copy (taken \(newest.fetchedAt)): \(Self.describe(newest))")
-            snapshot = newest.keepingRows(from: snapshot)
+        if let newest = local.max(by: { $0.fetchedAt < $1.fetchedAt }), newest.fetchedAt >= snapshot?.fetchedAt ?? .distantPast {
+            let completed = newest.completed(from: snapshot)
+            if completed != snapshot {
+                Self.diag("usage from local copy (taken \(newest.fetchedAt)): \(Self.describe(newest))")
+                snapshot = completed
+            }
         }
         // Numbers on screen, just not live: their age is shown instead of an error.
         if snapshot != nil, liveAt.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true { error = nil }
@@ -914,16 +938,27 @@ final class UsageModel {
         snapshot.rows.map { "\($0.id) \(Int($0.percent.rounded()))%" }.joined(separator: ", ")
     }
 
+    /// One line at a time: written from the main thread, the scanners and the background readers alike.
+    nonisolated private static let logLock = NSLock()
+
     /// Status line (never the token) appended to ~/Library/Logs/Clawdio.log.
     nonisolated static func diag(_ msg: String) {
+        logLock.lock()
+        defer { logLock.unlock() }
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Clawdio.log")
         let line = "\(Date()) \(msg)\n"
         // Keep the log small: start over past 256 KB.
         if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 256_000 {
             try? FileManager.default.removeItem(at: url)
         }
-        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
-        else { try? line.write(to: url, atomically: true, encoding: .utf8) }
+        if let h = try? FileHandle(forWritingTo: url) {
+            // The throwing calls: the older ones raise an exception on a full disk, which would end Ditto over a log line.
+            defer { try? h.close() }
+            guard (try? h.seekToEnd()) != nil else { return }
+            try? h.write(contentsOf: Data(line.utf8))
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 
     /// Mémorise l'erreur (en gardant les dernières valeurs affichées). Returns the seconds before the next attempt.

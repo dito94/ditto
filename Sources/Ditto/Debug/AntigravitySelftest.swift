@@ -148,6 +148,31 @@ enum AntigravitySelftest {
             out.check("WAL uncheckpointed write invalidates cache & updates tool", false)
         }
 
+        // Token use, too, is read from the write-ahead log: a call counts while the conversation goes on.
+        let liveRoot = root.appending(path: "live-usage")
+        try? FileManager.default.createDirectory(at: liveRoot, withIntermediateDirectories: true)
+        var usageWriter: OpaquePointer?
+        if sqlite3_open(liveRoot.appending(path: "going-on.db").path, &usageWriter) == SQLITE_OK, let usageWriter {
+            func call(_ index: Int, input: UInt64) {
+                let meta = field(1, message: field(1, varint: UInt64(ago(5).timeIntervalSince1970)) + field(2, varint: 0))
+                    + field(9, message: field(1, varint: 342) + field(2, varint: input) + field(3, varint: 1))
+                insert(usageWriter, "INSERT INTO steps (idx, step_type, status, metadata) VALUES (\(index), 15, 3, ?)", meta)
+            }
+            sqlite3_exec(usageWriter, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob); CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob, size integer NOT NULL DEFAULT 0);", nil, nil, nil)
+            var reader = AntigravityUsageReader(root: liveRoot, summaries: root.appending(path: "none.db"))
+            call(0, input: 100)
+            let first = reader.buckets(since: ago(86400)).buckets.reduce(0) { $0 + $1.input }
+            call(1, input: 20)
+            let second = reader.buckets(since: ago(86400)).buckets.reduce(0) { $0 + $1.input }
+            out.check("token use follows the write-ahead log", first == 100 && second == 120)
+            call(2, input: .max)
+            call(3, input: .max)
+            out.check("garbled token numbers don't overflow", reader.buckets(since: ago(86400)).buckets.reduce(0) { $0 + $1.input } == 120 + 2 << 40)
+            sqlite3_close(usageWriter)
+        } else {
+            out.check("token use follows the write-ahead log", false)
+        }
+
         var usage = AntigravityUsageReader(root: conversations, summaries: root.appending(path: "conversation_summaries.db"))
         let read = usage.records(since: ago(86400))
         let call = read.records.first

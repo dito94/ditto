@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 /// Token OAuth que Claude Code range dans le Keychain (`Claude Code-credentials`).
@@ -6,7 +7,8 @@ import Security
 /// le refresh token de Claude Code. Claude Code le renouvelle tout seul quand il tourne.
 struct ClaudeCredentials {
     /// Last login summary written to the log (expiry, scopes, plan — never the token), to log changes only.
-    nonisolated(unsafe) private static var lastLoginSummary = ""
+    /// (Locked: the usage and the cloud readers load the credentials from their own threads.)
+    private static let lastLoginSummary = OSAllocatedUnfairLock(initialState: "")
 
     let accessToken: String
     /// End of the short-lived access token (about 8 hours). Claude Code renews it itself when it runs.
@@ -41,10 +43,11 @@ struct ClaudeCredentials {
         let signInExpiry = (oauth["refreshTokenExpiresAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
         let scopes = (oauth["scopes"] as? [String])?.joined(separator: " ") ?? "?"
         let summary = "login: access token expires \(expiry.map { "\($0)" } ?? "?"), sign-in valid until \(signInExpiry.map { "\($0)" } ?? "not stated"), scopes: \(scopes), plan: \(oauth["subscriptionType"] as? String ?? "?")"
-        if summary != lastLoginSummary {
-            lastLoginSummary = summary
-            UsageModel.diag(summary)
+        let isNew = lastLoginSummary.withLock { last in
+            defer { last = summary }
+            return last != summary
         }
+        if isNew { UsageModel.diag(summary) }
         return ClaudeCredentials(
             accessToken: token,
             expiresAt: expiry,

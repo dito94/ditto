@@ -86,10 +86,7 @@ enum AntigravityLimits {
             return .failed(error.localizedDescription)
         }
 
-        let deadline = DispatchWorkItem {
-            if process.isRunning { process.terminate() }
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+        let deadline = ChildProcess.stop(process, after: timeout)
         defer { deadline.cancel() }
 
         let data = output.fileHandleForReading.readDataToEndOfFile()

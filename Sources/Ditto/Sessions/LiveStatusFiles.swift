@@ -124,6 +124,6 @@ extension ClaudePaths {
             dirs += custom.split(separator: ",").map { URL(fileURLWithPath: String($0)).appending(path: "sessions", directoryHint: .isDirectory) }
         }
         dirs.append(FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/sessions", directoryHint: .isDirectory))
-        return dirs
+        return distinct(dirs)
     }
 }

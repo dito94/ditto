@@ -87,8 +87,10 @@ enum YearPass {
 
     private static func loadIfNeeded() {
         guard !cacheLoaded else { return }
-        cacheLoaded = true
         let result = security(["find-generic-password", "-s", service, "-w"])
+        // Asked once — except while the Keychain is locked and can't ask you (36, errSecInteractionNotAllowed), as at login:
+        // then again next time. Never after another refusal: that would bring back a prompt you have just cancelled.
+        cacheLoaded = result.status != 36
         let token = String(decoding: result.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard result.status == 0, token.hasPrefix("sk-ant-") else { return }
         cached = token
@@ -144,13 +146,13 @@ enum YearPass {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         process.arguments = arguments
         let output = Pipe()
-        let commands = Pipe()
+        let commands = ChildProcess.inputPipe()
         process.standardOutput = output
         process.standardError = Pipe()
         if input == nil { process.standardInput = FileHandle.nullDevice } else { process.standardInput = commands }
         do { try process.run() } catch { return (-1, Data()) }
         if let input {
-            commands.fileHandleForWriting.write(Data(input.utf8))
+            try? commands.fileHandleForWriting.write(contentsOf: Data(input.utf8))
             try? commands.fileHandleForWriting.close()
         }
         let data = output.fileHandleForReading.readDataToEndOfFile()

@@ -272,6 +272,7 @@ actor SessionScanner {
         // Ne garde en cache que ce qui est encore dans le top.
         let live = Set(chosen.map(\.url))
         cache = cache.filter { live.contains($0.key) }
+        headTitles = headTitles.filter { live.contains($0.key) }
         modes = modes.filter { live.contains($0.key) }
         prompts = prompts.filter { live.contains($0.key) }
         agentFiles = agentFiles.filter { seenAgents.contains($0.key) }
@@ -752,6 +753,8 @@ actor SessionScanner {
             headTitles[url] = title
             return title
         }
+        // The start of a file this long won't change any more: not read again at every scan.
+        if head.count >= 200_000 { headTitles[url] = "" }
         return nil
     }
 

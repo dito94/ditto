@@ -10,7 +10,8 @@ struct Rates {
     let cacheWrite5m: Double
     let cacheWrite1h: Double
 
-    /// Multiplicateurs standards : écriture cache 5 min = 1,25×, 1 h = 2×, lecture = 0,1×.
+    /// Multiplicateurs standards : écriture cache 5 min = 1,25×, 1 h = 2×, lecture = 0,1× (moins sur les modèles
+    /// récents : `cacheRead`).
     init(input: Double, output: Double, cacheRead: Double? = nil) {
         self.input = input
         self.output = output
@@ -38,11 +39,26 @@ struct ModelInfo {
     let rates: Rates
     /// false = famille inconnue, tarif de repli → le coût affiché est partiel.
     let isPriced: Bool
+    /// The dearer rates of a call whose prompt is over `LongPrompt.threshold` tokens (Haiku 5.5), if the model has any.
+    var longPrompt: LongPrompt? = nil
+
+    struct LongPrompt {
+        let threshold: Int
+        let rates: Rates
+    }
+
+    /// The rates of one model call with a prompt of `tokens` (new input, cache reads and cache writes together).
+    func rates(forPrompt tokens: Int) -> Rates {
+        if let longPrompt, tokens > longPrompt.threshold { return longPrompt.rates }
+        return rates
+    }
 }
 
 enum Pricing {
     /// "claude-fable-5-1" → Fable 5.1 · "claude-opus-4-5-20251101" → Opus 4.5 · "claude-3-5-sonnet-…" → Sonnet 3.5;
     /// Codex's and Antigravity's models: "gpt-5.6-luna" → GPT-5.6 Luna, "gemini-3.1-pro-high" → Gemini 3.1 Pro.
+    /// Claude's prices as on platform.claude.com/docs/en/about-claude/pricing on 2026-12-21: a new model can change its
+    /// family's price (Opus 5.5, Fable 5.2, Haiku 5.5 did), so check there when one comes out.
     static func info(for modelID: String) -> ModelInfo {
         if let other = otherInfo(for: modelID) { return other }
         let base = modelID.components(separatedBy: "[")[0]
@@ -53,37 +69,51 @@ enum Pricing {
         let family = parts.first { Int($0) == nil } ?? base
         let numbers = parts.compactMap(Int.init)
         let version = numbers.map(String.init).joined(separator: ".")
-        let versionValue = Double(numbers.first ?? 0) + Double(numbers.dropFirst().first ?? 0) / 10
+        let release = (numbers.first ?? 0, numbers.dropFirst().first ?? 0)
 
         let rates: Rates
         var isPriced = true
+        var longPrompt: ModelInfo.LongPrompt?
         switch family {
-        case "fable", "mythos": rates = Rates(input: 10, output: 50, cacheRead: 0.25)
-        case "opus": rates = versionValue >= 4.5 ? Rates(input: 5, output: 25) : Rates(input: 15, output: 75)
-        case "sonnet": rates = versionValue >= 5 ? Rates(input: 2, output: 10) : Rates(input: 3, output: 15)
+        case "fable", "mythos":
+            rates = release >= (5, 2) ? Rates(input: 8, output: 40, cacheRead: 0.2)
+                : release >= (5, 1) ? Rates(input: 10, output: 50, cacheRead: 0.25)
+                : Rates(input: 10, output: 50)
+        case "opus":
+            rates = release >= (5, 5) ? Rates(input: 4, output: 20, cacheRead: 0.2)
+                : release >= (4, 5) ? Rates(input: 5, output: 25)
+                : Rates(input: 15, output: 75)
+        case "sonnet":
+            rates = release >= (5, 5) ? Rates(input: 2, output: 10, cacheRead: 0.1)
+                : release >= (5, 0) ? Rates(input: 2, output: 10)
+                : Rates(input: 3, output: 15)
         case "haiku":
-            rates = versionValue >= 4.5 ? Rates(input: 1, output: 5)
-                : versionValue >= 3.5 ? Rates(input: 0.8, output: 4)
+            rates = release >= (5, 5) ? Rates(input: 0.1, output: 0.5)
+                : release >= (4, 5) ? Rates(input: 1, output: 5)
+                : release >= (3, 5) ? Rates(input: 0.8, output: 4)
                 : Rates(input: 0.25, output: 1.25)
+            if release >= (5, 5) { longPrompt = .init(threshold: 100_000, rates: Rates(input: 0.5, output: 2.5)) }
         default:
             rates = Rates(input: 3, output: 15)
             isPriced = false
         }
         let name = version.isEmpty ? family.capitalized : "\(family.capitalized) \(version)"
-        return ModelInfo(family: family, displayName: name, rates: rates, isPriced: isPriced)
+        return ModelInfo(family: family, displayName: name, rates: rates, isPriced: isPriced, longPrompt: longPrompt)
     }
 
     /// OpenAI's (Codex, Antigravity's GPT-OSS) and Google's (Antigravity) models, at their API prices as listed in
     /// October 2026 (OpenAI's model pages and third-party trackers quoting the official pages: GPT-5.6 Luna after its
-    /// July cut, GPT-5.6 Sol's promotional price, GPT-6 Astra, GPT-6.1 Sol, Gemini 3.x). Cached input at a tenth of the input price, as both bill it. nil: not one of theirs.
+    /// July cut, GPT-6 Astra, Gemini 3.x), the GPT-5.6 and GPT-6 ones again on 2026-12-21 (Sol 5.6's promotional price is
+    /// over). Cached input at a tenth of the input price, as both bill it (GPT-6.1 Sol: a twentieth). nil: not one of
+    /// theirs.
     private static func otherInfo(for modelID: String) -> ModelInfo? {
         let id = modelID.lowercased()
         let words = id.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
         guard let head = words.first else { return nil }
         let version = words.dropFirst().first { $0.first?.isNumber == true } ?? ""
         let variant = words.dropFirst().first { $0.first?.isNumber == false } ?? ""
-        func info(_ family: String, _ name: String, _ input: Double, _ output: Double, priced: Bool = true) -> ModelInfo {
-            ModelInfo(family: family, displayName: name, rates: Rates(input: input, output: output), isPriced: priced)
+        func info(_ family: String, _ name: String, _ input: Double, _ output: Double, cached: Double? = nil, priced: Bool = true) -> ModelInfo {
+            ModelInfo(family: family, displayName: name, rates: Rates(input: input, output: output, cacheRead: cached), isPriced: priced)
         }
         switch head {
         case "gpt":
@@ -91,8 +121,9 @@ enum Pricing {
             let name = "GPT-" + version + (variant.isEmpty ? "" : " " + variant.capitalized)
             switch (version, variant) {
             case ("5.6", "luna"): return info("gpt", name, 0.2, 1.2)
-            case ("5.6", "sol"): return info("gpt", name, 4, 20) // promotional, through at least 2026-11-21
-            case ("6.1", "sol"), ("6", "sol"): return info("gpt", name, 2, 10)
+            case ("5.6", "sol"): return info("gpt", name, 5, 30)
+            case ("6.1", "sol"): return info("gpt", name, 2, 10, cached: 0.1)
+            case ("6", "sol"): return info("gpt", name, 2, 10)
             case ("6", "astra"): return info("gpt", name, 10, 50)
             case ("5.5", _): return info("gpt", name, 5, 30)
             case ("5.2", ""), ("5.2", "codex"): return info("gpt", name, 1.75, 14)

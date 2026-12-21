@@ -1143,59 +1143,6 @@ private struct BurstBars: View {
     }
 }
 
-/// Anneau coloré qui se remplit progressivement jusqu'au % de la session 5 h.
-private struct SessionDonut: View {
-    let percent: Double?
-    @State private var shown = Reveal.instant
-    @State private var pulse = false
-
-    var body: some View {
-        let value = percent ?? 0
-        let level = UsageLevel(percent: value)
-        ZStack {
-            Circle().stroke(.white.opacity(0.16), lineWidth: 3.2)
-            Circle()
-                .trim(from: 0, to: shown && percent != nil ? min(max(value / 100, 0.025), 1) : 0)
-                .stroke(level.color, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .shadow(color: level.color.opacity(0.55), radius: 2.5)
-        }
-        .frame(width: 18, height: 18)
-        .opacity(level == .critical && pulse ? 0.55 : 1)
-        .animation(.smooth(duration: 1.2), value: shown)
-        .animation(.smooth(duration: 0.8), value: value)
-        .task {
-            try? await Task.sleep(for: .milliseconds(150)) // laisse la pastille finir de s'installer
-            shown = true
-        }
-        .task(id: level == .critical) {
-            guard level == .critical else { pulse = false; return }
-            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pulse = true }
-        }
-    }
-}
-
-private struct ResetTime: View {
-    let date: Date?
-    let font: TimeFont
-    @Environment(\.t) private var t
-
-    var body: some View {
-        Group {
-            if let date {
-                Text(t.time(date))
-            }
-            // Pas de date connue (pas encore de session) : rien plutôt qu'un « – » qui traîne à côté du donut vide.
-        }
-        .font(font.font(size: font == .minecraft ? 10 : 10.5))
-        .lineLimit(1)
-        .fixedSize()  // jamais de retour à la ligne : Monocraft est plus large que la police système
-        .foregroundStyle(.white.opacity(0.9))
-        .contentTransition(.numericText())
-        .animation(.smooth, value: date)
-    }
-}
-
 // MARK: - Ouvert
 
 private struct ExpandedContent: View {
@@ -1542,20 +1489,6 @@ private struct UpdatedText: View {
                 Text(t(.updatedFmt, age))
             }
         }
-    }
-}
-
-/// Apparition "par échelle" : `amount` 0 = caché (réduit, flou, transparent) → 1 = normal.
-/// Ancré en haut : le contenu se déplie depuis le notch.
-private struct Emerge: ViewModifier {
-    var amount: Double
-    var from: CGFloat = 0.9
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(amount)
-            .scaleEffect(from + (1 - from) * amount, anchor: .top)
-            .blur(radius: (1 - amount) * 7)
     }
 }
 

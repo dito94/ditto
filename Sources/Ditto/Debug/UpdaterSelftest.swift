@@ -92,6 +92,19 @@ enum UpdaterSelftest {
             } else {
                 check("valid zip extracted & validated", false)
             }
+            if let staged = try? UpdateStaging.extractAndValidate(archiveURL: goodZip, expectedVersion: "0.2.3") {
+                check("announced version accepted", true)
+                try? fm.removeItem(at: staged.deletingLastPathComponent())
+            } else {
+                check("announced version accepted", false)
+            }
+            do {
+                let staged = try UpdateStaging.extractAndValidate(archiveURL: goodZip, expectedVersion: "0.2.4")
+                try? fm.removeItem(at: staged.deletingLastPathComponent())
+                check("another version than announced rejected", false)
+            } catch {
+                check("another version than announced rejected", true)
+            }
         } else {
             check("created test zip", false)
         }
@@ -156,6 +169,50 @@ enum UpdaterSelftest {
                 check("wrong bundle ID dmg rejected", true)
             }
         }
+
+        // 6. The relauncher: swaps the apps and opens the new one; when it can't, the old one is back and opened.
+        // (Plain folders as apps, and an `open` of its own that only notes what it was asked to open.)
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        let opened = root.appendingPathComponent("opened.txt")
+        try? fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try? Data("#!/bin/sh\necho \"$1\" >> '\(opened.path)'\n".utf8).write(to: bin.appendingPathComponent("open"))
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("open").path)
+
+        func relaunch(_ name: String, installed: Bool, staged: Bool) -> (status: Int32, content: String?, opened: Bool, leftovers: [String]) {
+            let place = root.appendingPathComponent("relaunch-\(name)", isDirectory: true)
+            let staging = root.appendingPathComponent("staging-\(name)", isDirectory: true)
+            let target = place.appendingPathComponent("Ditto.app", isDirectory: true)
+            let fresh = staging.appendingPathComponent("Ditto.app", isDirectory: true)
+            try? fm.createDirectory(at: place, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            for (app, exists, text) in [(target, installed, "old"), (fresh, staged, "new")] where exists {
+                try? fm.createDirectory(at: app, withIntermediateDirectories: true)
+                try? Data(text.utf8).write(to: app.appendingPathComponent("which"))
+            }
+            try? fm.removeItem(at: opened)
+            let gone = Process() // a pid that no longer runs
+            gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+            guard (try? gone.run()) != nil else { return (-1, nil, false, []) }
+            gone.waitUntilExit()
+            let script = Process()
+            script.executableURL = URL(fileURLWithPath: "/bin/sh")
+            script.arguments = ["-c", UpdateStaging.relauncher, "ditto-updater", String(gone.processIdentifier), fresh.path, target.path, staging.path]
+            script.environment = ["PATH": bin.path + ":/usr/bin:/bin"]
+            script.standardError = FileHandle.nullDevice
+            guard (try? script.run()) != nil else { return (-1, nil, false, []) }
+            script.waitUntilExit()
+            let asked = (try? String(contentsOf: opened, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var left = ((try? fm.contentsOfDirectory(atPath: place.path)) ?? []).filter { $0 != "Ditto.app" }
+            if fm.fileExists(atPath: staging.path) { left.append("staging") }
+            return (script.terminationStatus, try? String(contentsOf: target.appendingPathComponent("which"), encoding: .utf8), asked == target.path, left)
+        }
+        let swapped = relaunch("swap", installed: true, staged: true)
+        check("relauncher: new app in place and opened", swapped.status == 0 && swapped.content == "new" && swapped.opened && swapped.leftovers.isEmpty, "\(swapped)")
+        let first = relaunch("first", installed: false, staged: true)
+        check("relauncher: nothing installed yet", first.status == 0 && first.content == "new" && first.opened, "\(first)")
+        let failed = relaunch("failed", installed: true, staged: false)
+        check("relauncher: failed swap puts the old app back and opens it",
+              failed.status == 1 && failed.content == "old" && failed.opened && failed.leftovers.isEmpty, "\(failed)")
 
         return (lines, passed)
     }

@@ -12,18 +12,11 @@ enum Fmt {
     }
 
     static func tokens(_ n: Double) -> String {
+        // On passe à l'unité suivante dès que l'arrondi y mène : "1.0M", jamais "1000k".
         let (value, suffix): (Double, String) =
-            n >= 1e9 ? (n / 1e9, "B") : n >= 1e6 ? (n / 1e6, "M") : n >= 1e3 ? (n / 1e3, "k") : (n, "")
-        let digits = (suffix.isEmpty || value >= 10) ? 0 : 1
+            n >= 999.5e6 ? (n / 1e9, "B") : n >= 999.5e3 ? (n / 1e6, "M") : n >= 999.5 ? (n / 1e3, "k") : (n, "")
+        let digits = (suffix.isEmpty || value >= 9.95) ? 0 : 1
         return value.formatted(.number.precision(.fractionLength(digits)).locale(locale)) + suffix
-    }
-
-    /// Borne haute "ronde" (1, 2, 5 × 10ⁿ) pour une échelle Y stable.
-    static func niceCeil(_ v: Double) -> Double {
-        guard v > 0 else { return 1 }
-        let exponent = pow(10, floor(log10(v)))
-        let m = v / exponent
-        return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * exponent
     }
 }
 
@@ -42,17 +35,6 @@ enum ModelPalette {
     static func colors(for models: [ModelTotal]) -> [String: Color] {
         Dictionary(uniqueKeysWithValues: models.enumerated().map { ($1.model, shades[min($0, shades.count - 1)]) })
     }
-}
-
-/// Nombre qui défile jusqu'à sa valeur (interpolation de `value` pendant l'animation).
-struct CountUp: View, Animatable {
-    var value: Double
-    let format: (Double) -> String
-    var animatableData: Double {
-        get { value }
-        set { value = newValue }
-    }
-    var body: some View { Text(format(value)) }
 }
 
 /// "à l'instant", "il y a 3 min", "il y a 2 h 05" (dans la langue choisie). Mis à jour toutes les 30 s au plus :
@@ -275,81 +257,6 @@ struct MetricToggle: View {
             }
         }
         .font(.system(size: 10, weight: .medium))
-    }
-}
-
-// MARK: - Jauge de quota
-
-struct QuotaRow: View {
-    let row: UsageRow
-    let revealed: Bool
-    /// The 5h row: where the window is heading at this pace (`UsageModel.pace`).
-    var pace: PaceForecast? = nil
-    /// A Codex row: when its reading was taken (shown once it is more than 30 minutes old: it only moves when you use
-    /// Codex on this Mac).
-    var readAt: Date? = nil
-    @Environment(\.t) private var t
-
-    var body: some View {
-        let level = UsageLevel(percent: row.percent)
-        let percent = Int(row.percent.rounded())
-        VStack(spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(CodexLimits.isCodex(rowID: row.id) ? CodexLimits.title(of: row, t: t) : t.quotaTitle(id: row.id, fallback: row.title))
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
-                if row.resetsAt != nil || readAt != nil {
-                    TimelineView(.periodic(from: .now, by: 15)) { context in
-                        let reset = row.resetsAt.map { t(.resetFmt, Self.remaining(until: $0, from: context.date, t: t)) }
-                        let age = readAt.flatMap { context.date.timeIntervalSince($0) > 30 * 60 ? AgeText.phrase(from: $0, to: context.date, t: t) : nil }
-                        Text([reset, age].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .lineLimit(1)
-                    }
-                }
-                if let pace {
-                    Text(pace.short(t.time))
-                        .font(.system(size: 10.5, weight: pace.runsOut ? .semibold : .regular))
-                        .foregroundStyle(pace.runsOut ? UsageLevel.warning.color : .white.opacity(0.45))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Text("\(percent)%")
-                    .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(level.color)
-                    .contentTransition(.numericText())
-                    .animation(.smooth(duration: 0.45), value: percent)
-            }
-
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.12))
-                    // Where this pace leads by the reset: a faint extension in the colour it would reach.
-                    if let pace, revealed, pace.atReset > row.percent {
-                        Capsule()
-                            .fill(UsageLevel(percent: pace.atReset).color.opacity(0.25))
-                            .frame(width: proxy.size.width * min(pace.atReset / 100, 1))
-                    }
-                    Capsule()
-                        .fill(level.color)
-                        .frame(width: proxy.size.width * (revealed ? min(max(row.percent / 100, 0.012), 1) : 0))
-                        .animation(.smooth(duration: 0.35), value: revealed)
-                        .animation(.smooth(duration: 0.6), value: row.percent)
-                }
-            }
-            .frame(height: 4)
-        }
-        .frame(height: ExpandedLayout.rowHeight)
-    }
-
-    /// "dans 2 h 51", "dans 12 min", "dans 3 j 4 h" (dans la langue choisie)
-    private static func remaining(until date: Date, from now: Date, t: Strings) -> String {
-        let minutes = max(Int(date.timeIntervalSince(now) / 60), 0)
-        let (days, hours, mins) = (minutes / 1440, minutes % 1440 / 60, minutes % 60)
-        if days > 0 { return t(.inDaysHours, days, hours) }
-        if hours > 0 { return t(.inHoursMinutes, hours, mins) }
-        return t(.inMinutes, mins)
     }
 }
 

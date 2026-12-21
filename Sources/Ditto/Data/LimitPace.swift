@@ -78,7 +78,8 @@ struct LimitAlert {
 
 /// The current 5-hour window's readings, for the pace forecast and the limit alerts. Saved in UserDefaults
 /// ("clawdio.limitPace") so a relaunch neither forgets the pace nor repeats an alert; starts over when the window resets.
-/// Only readings that name their window's end (`resets_at`) are kept: the desktop app's copy doesn't.
+/// Only readings that name their window's end (`resets_at`) are kept: the desktop app's copy doesn't, and takes it from the
+/// reading before (`UsageSnapshot.completed`).
 struct LimitPace: Codable {
     struct Sample: Codable {
         let t: Date
@@ -265,6 +266,18 @@ extension LimitPace {
                                             UsageRow(id: "weekly", title: "Semaine", percent: 13, resetsAt: nil),
                                             UsageRow(id: "opus", title: "Opus", percent: 1, resetsAt: nil)], plan: nil, fetchedAt: now)
         check("7 days kept from fallbacks; Opus/Sonnet still hidden", fallback.weekly?.percent == 13 && !fallback.rows.contains { $0.id == "opus" })
+
+        // The desktop app's copy names no window end and no plan: both stay from the live reading before it, while that
+        // window runs and it is the same one.
+        let live = UsageSnapshot(rows: [row(40, end, severity: "normal"), UsageRow(id: "weekly", title: "Semaine", percent: 13, resetsAt: now.addingTimeInterval(86400))],
+                                 plan: "team", fetchedAt: now.addingTimeInterval(-300))
+        func copy(_ percent: Double) -> UsageSnapshot { UsageSnapshot(rows: [row(percent, nil)], plan: nil, fetchedAt: now) }
+        let carried = copy(42).completed(from: live, now: now)
+        check("local copy keeps the window's end, the plan and the other rows", carried.session?.percent == 42 && carried.session?.resetsAt == end
+              && carried.plan == "team" && carried.weekly?.percent == 13 && carried.fetchedAt == now)
+        check("completing it again changes nothing", copy(42).completed(from: carried, now: now) == carried)
+        check("used less than before: another window, no end kept", copy(3).completed(from: live, now: now).session?.resetsAt == nil)
+        check("window over: no end kept", copy(42).completed(from: live, now: end.addingTimeInterval(1)).session?.resetsAt == nil)
         return out
     }
 }

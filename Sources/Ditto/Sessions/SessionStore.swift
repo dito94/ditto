@@ -559,6 +559,7 @@ final class SessionStore {
             if !codex.limits.isEmpty { onCodexLimits?(codex.limits) }
         }
         if agents.antigravity { found += await Probe.time("scan.antigravity") { await antigravityScanner.scan() } }
+        found = Self.distinct(found)
         // Several agents, or cloud sessions beside the local ones: one list, most recently active first (each scanner's
         // own order).
         if agents.count > 1 || found.contains(where: { $0.id.hasPrefix("cloud-") }) { found.sort { $0.lastActivity > $1.lastActivity } }
@@ -579,6 +580,22 @@ final class SessionStore {
     }
 
     @ObservationIgnored private var lastLoggedHeadline = ""
+
+    /// Each session once, its most recently active copy: a transcript copied or moved to another project folder is there
+    /// twice under one id, and everything after this goes by id.
+    static func distinct(_ sessions: [AgentSession]) -> [AgentSession] {
+        var place: [String: Int] = [:]
+        var out: [AgentSession] = []
+        for session in sessions {
+            if let index = place[session.id] {
+                if session.lastActivity > out[index].lastActivity { out[index] = session }
+            } else {
+                place[session.id] = out.count
+                out.append(session)
+            }
+        }
+        return out
+    }
 
     /// `lastActivity` bouge à chaque écriture du transcript (toutes les 1,5 s pendant une réponse) : republier
     /// à chaque fois redessinerait le popup en boucle. On ne republie que sur un vrai changement.
@@ -663,8 +680,6 @@ final class SessionStore {
         if messages != thread { thread = messages }
     }
 
-    func clearThread() { thread = [] }
-
     // MARK: Sons
 
     /// Son uniquement quand une session *passe* de "travaille" à "attend quelque chose".
@@ -673,7 +688,7 @@ final class SessionStore {
         defer { hasScanned = true }
         guard hasScanned else { return }
         clearStaleBubble(fresh)
-        let previous = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.state) })
+        let previous = Dictionary(sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
 
         var sound: AgentSound?
         var speech: (Announcement, TimeInterval)?

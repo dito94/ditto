@@ -242,15 +242,13 @@ struct PomodoroPage: View {
     private func segment(index: Int, progress: Double, accent: Color) -> some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let isCompleted = index < store.completedRounds
-            let isCurrentFocus = store.phase == .focus && index == store.currentRound - 1
-            let isCurrentBreak = store.phase == .breakTime && index == store.completedRounds
+            let mark = store.mark(ofRound: index + 1)
 
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.12))
-                if isCompleted {
+                if mark == .done {
                     Capsule().fill(.white)
-                } else if isCurrentFocus || isCurrentBreak {
+                } else if mark == .active {
                     let fillWidth = max(4, width * max(0.05, progress))
                     Capsule()
                         .fill(store.isPaused ? PomodoroColors.pausedAmber.opacity(0.85) : accent)
@@ -614,19 +612,16 @@ struct PomodoroWingRow: View {
 
     @ViewBuilder
     private func wingDot(index: Int, tint: Color) -> some View {
-        let isCompleted = index < store.completedRounds
-        let isActiveFocus = store.phase == .focus && index == store.currentRound - 1
-        let isActiveBreak = store.phase == .breakTime && index == store.completedRounds
-
-        if isActiveFocus || isActiveBreak {
+        switch store.mark(ofRound: index + 1) {
+        case .active:
             Capsule()
                 .fill(tint)
                 .frame(width: 7.5, height: 3.5)
-        } else if isCompleted {
+        case .done:
             Capsule()
                 .fill(.white.opacity(0.92))
                 .frame(width: 3.5, height: 3.5)
-        } else {
+        case .skipped, .upcoming:
             Capsule()
                 .fill(.white.opacity(0.28))
                 .frame(width: 3.5, height: 3.5)

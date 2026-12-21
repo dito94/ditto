@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import os
 
 /// `Clawdio --cloud-selftest`: Claude Code's cloud sessions counted in the token figures (`CloudUsage`), on made-up
 /// answers from the cloud-session API (no request is sent, none of your sessions read): which events count, paging and
@@ -191,8 +192,65 @@ enum CloudSelftest {
                     && stats.projects.contains { $0.name == "Cloud · cloud" && $0.tokens == 5 },
                   stats.projects.map { "\($0.name)=\($0.tokens)" }.joined(separator: " "))
 
+        prices(&out)
+        await timeZone(&out, root: root)
         await notch(&out)
+        await stuckPage(&out)
         return (out.lines + [out.failed == 0 ? "all \(out.lines.count) checks passed" : "\(out.failed) failed"], out.failed == 0)
+    }
+
+    /// Claude's API prices, per million tokens, as published on 2026-12-21: input, output, cache read, 5 min and 1 h writes.
+    static func prices(_ out: inout Out) {
+        let published: [(id: String, rates: [Double])] = [
+            ("claude-fable-5-2", [8, 40, 0.2, 10, 16]), ("claude-mythos-5-2", [8, 40, 0.2, 10, 16]),
+            ("claude-fable-5-1", [10, 50, 0.25, 12.5, 20]), ("claude-fable-5", [10, 50, 1, 12.5, 20]),
+            ("claude-opus-5-6", [4, 20, 0.2, 5, 8]), ("claude-opus-5-5", [4, 20, 0.2, 5, 8]), ("claude-opus-5-5[1m]", [4, 20, 0.2, 5, 8]),
+            ("claude-opus-5", [5, 25, 0.5, 6.25, 10]), ("claude-opus-4-8", [5, 25, 0.5, 6.25, 10]),
+            ("claude-opus-4-5-20251101", [5, 25, 0.5, 6.25, 10]), ("claude-opus-4-1-20250805", [15, 75, 1.5, 18.75, 30]),
+            ("claude-sonnet-5-6", [2, 10, 0.1, 2.5, 4]), ("claude-sonnet-5-5", [2, 10, 0.1, 2.5, 4]), ("claude-sonnet-5", [2, 10, 0.2, 2.5, 4]),
+            ("claude-sonnet-4-6", [3, 15, 0.3, 3.75, 6]), ("claude-haiku-5-5", [0.1, 0.5, 0.01, 0.125, 0.2]),
+            ("claude-haiku-4-5-20251001", [1, 5, 0.1, 1.25, 2]),
+        ]
+        for (id, expected) in published {
+            let r = Pricing.info(for: id).rates
+            let got = [r.input, r.output, r.cacheRead, r.cacheWrite5m, r.cacheWrite1h]
+            out.check("price: \(id)", zip(got, expected).allSatisfy { abs($0 - $1) < 1e-9 }, "\(got)")
+        }
+        let haiku = Pricing.info(for: "claude-haiku-5-5")
+        out.check("price: Haiku 5.5 costs more over 100K of prompt", haiku.rates(forPrompt: 100_000).input == 0.1 && haiku.rates(forPrompt: 100_001).input == 0.5
+                    && haiku.rates(forPrompt: 100_001).output == 2.5 && Pricing.info(for: "claude-opus-5-5").rates(forPrompt: 900_000).input == 4)
+        out.check("numbers: the next unit as soon as rounding gets there", Fmt.tokens(999_950).hasSuffix("M") && Fmt.tokens(999_499).hasSuffix("k")
+                    && Fmt.tokens(999_600_000).hasSuffix("B") && Fmt.tokens(999) == "999" && Fmt.tokens(12_345) == "12k", Fmt.tokens(999_950))
+    }
+
+    /// The Mac changes time zone while Ditto runs: the calls already read keep counting, on their new days.
+    static func timeZone(_ out: inout Out, root: URL) async {
+        let home = NSTimeZone.default
+        defer { NSTimeZone.default = home }
+        let claude = AgentChoice(claude: true, codex: false)
+        let scanner = LogScanner(roots: [root])
+        NSTimeZone.default = TimeZone(identifier: "Europe/Sofia")!
+        let before = await scanner.scan(agents: claude).periodTokens
+        NSTimeZone.default = TimeZone(identifier: "Asia/Kathmandu")! // (+5:45: no day starts at the same moment)
+        out.check("figures: the test's time zone is followed", Calendar.current.timeZone.identifier == "Asia/Kathmandu", Calendar.current.timeZone.identifier)
+        let after = await scanner.scan(agents: claude).periodTokens
+        out.check("figures: kept when the time zone changes", before == 1400 && after == 1400, "\(before) → \(after)")
+    }
+
+    /// A page that says there is more but gives nothing to go on from: asked once, not hundreds of times.
+    static func stuckPage(_ out: inout Out) async {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let usage = CloudUsage(file: nil, fetch: { path, _ in
+            if path.hasSuffix("/events") {
+                count.withLock { $0 += 1 }
+                return (200, try? JSONSerialization.data(withJSONObject: ["data": [], "next_cursor": "same"] as [String: Any]))
+            }
+            let stamp = ISO8601DateFormatter().string(from: .now)
+            return (200, try? JSONSerialization.data(withJSONObject: ["data": [["id": "cse_x", "environment_kind": "anthropic_cloud", "last_event_at": stamp]]]))
+        })
+        await usage.pass(cutoff: Date.now.addingTimeInterval(-86400))
+        let asked = count.withLock { $0 }
+        out.check("a page that leads nowhere is asked once", asked == 1, "\(asked)")
     }
 
     /// Cloud sessions in the notch (`CloudSessions`): each state, the tool in hand, what is left out, how often it reads.
@@ -256,6 +314,18 @@ enum CloudSelftest {
         let backedOff = await cloud.isDue(now: Date.now.addingTimeInterval(120))
         let kept = await cloud.current(now: now).count
         out.check("reading: refused → waits 5 minutes, keeps what it had", !backedOff && kept == 1)
+        let stale = await cloud.current(now: Date.now.addingTimeInterval(700)).count
+        out.check("reading: nothing read for over 10 minutes → dropped", stale == 0, "\(stale)")
+
+        // One transcript in two project folders: one session, its latest copy.
+        @Sendable func copy(_ id: String, _ ago: TimeInterval, _ project: String) -> AgentSession {
+            AgentSession(id: id, url: URL(fileURLWithPath: "/tmp/\(project)/\(id).jsonl"), title: "", project: project,
+                         lastActivity: now.addingTimeInterval(-ago), state: .idle, pendingTool: nil, snippet: "")
+        }
+        let distinct = await MainActor.run { SessionStore.distinct([copy("a", 50, "old"), copy("b", 20, "x"), copy("a", 10, "new")]) }
+        out.check("sessions: the same id twice → its latest copy", distinct.map(\.id) == ["a", "b"] && distinct.first?.project == "new")
+        out.check("folders: each once", ClaudePaths.distinct([URL(fileURLWithPath: "/usr/lib"), URL(fileURLWithPath: "/usr/lib/"),
+                                                              URL(fileURLWithPath: "/usr/./lib"), URL(fileURLWithPath: "/usr/bin")]).count == 2)
     }
 
     /// `--scan-cloud`: your cloud sessions, read live into a temp file. Numbers only.

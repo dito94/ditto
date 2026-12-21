@@ -10,6 +10,8 @@ final class LocalUsageStore {
 
     @ObservationIgnored private let scanner = LogScanner(cacheFile: LogScanner.defaultCacheFile)
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// Asked for during a read (other agents chosen, cloud figures in): read again right after it.
+    @ObservationIgnored private var again = false
     /// 60 s en fond (les chiffres ne sont visibles que popup ouvert, et l'ouverture force un refresh),
     /// 20 s tant que le popup est ouvert.
     @ObservationIgnored var interval: Duration = .seconds(60)
@@ -34,9 +36,16 @@ final class LocalUsageStore {
 #endif
 
     func refresh() async {
-        guard !isLoading else { return }
+        guard !isLoading else { again = true; return }
         isLoading = true
         defer { isLoading = false }
+        repeat {
+            again = false
+            await read()
+        } while again
+    }
+
+    private func read() async {
         if Probe.isOff("logscan") { return }
         let agents = agents
         // Claude Code sessions in Anthropic's cloud (`CloudUsage`): what has been read so far now, the rest fetched

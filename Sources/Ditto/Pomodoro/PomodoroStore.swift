@@ -20,6 +20,7 @@ final class PomodoroStore {
 
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX") // a stored key: never in the Mac's own calendar or digits
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()
@@ -39,6 +40,10 @@ final class PomodoroStore {
     private(set) var isPaused = false
     private(set) var currentRound = 1
     private(set) var completedRounds = 0
+    /// Rounds passed over with Skip: behind you, but not done.
+    private(set) var skippedRounds: Set<Int> = []
+    /// Focus time finished in this session, whatever each round's length was.
+    @ObservationIgnored private var sessionFocusedSeconds = 0
     private(set) var phaseDuration: TimeInterval = 50 * 60
     private(set) var phaseEndsAt: Date?
     private(set) var pausedRemaining: TimeInterval = 0
@@ -87,6 +92,13 @@ final class PomodoroStore {
         }
 
         self.phaseDuration = TimeInterval(focusMinutes * 60)
+
+        if persist {
+            // Nothing ticks while the timer is idle: without this, yesterday's rounds stay up as "Today".
+            NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.rollDayIfNeeded(at: .now) }
+            }
+        }
     }
 
     // MARK: Computed
@@ -138,6 +150,24 @@ final class PomodoroStore {
         "\(completedRounds) of \(totalRounds) done"
     }
 
+    enum RoundMark { case done, skipped, active, upcoming }
+
+    /// Where `round` (from 1) stands, for the segments and the notch's dots. A break shows on the round it leads to.
+    func mark(ofRound round: Int) -> RoundMark {
+        let active: Int
+        switch phase {
+        case .idle: return .upcoming
+        case .focus: active = currentRound
+        case .breakTime: active = currentRound + 1
+        }
+        if round == active { return .active }
+        if round > active { return .upcoming }
+        return skippedRounds.contains(round) ? .skipped : .done
+    }
+
+    /// No round follows this one (also when the number of rounds was lowered during a break).
+    private var isLastRound: Bool { currentRound >= totalRounds }
+
     func nextTransitionLabel(at date: Date? = nil) -> String {
         let reference = date ?? now
         switch phase {
@@ -147,11 +177,11 @@ final class PomodoroStore {
             if isPaused { return "Paused" }
             let end = phaseEndsAt ?? reference.addingTimeInterval(remainingSeconds(at: reference))
             let time = PomodoroFormat.timeOfDay(end)
-            return currentRound >= totalRounds ? "Done at \(time)" : "Break at \(time)"
+            return isLastRound ? "Done at \(time)" : "Break at \(time)"
         case .breakTime:
             if isPaused { return "Paused" }
             let end = phaseEndsAt ?? reference.addingTimeInterval(remainingSeconds(at: reference))
-            return "Focus at \(PomodoroFormat.timeOfDay(end))"
+            return "\(isLastRound ? "Done" : "Focus") at \(PomodoroFormat.timeOfDay(end))"
         }
     }
 
@@ -162,8 +192,7 @@ final class PomodoroStore {
         now = date
         phase = .focus
         isPaused = false
-        currentRound = 1
-        completedRounds = 0
+        resetRounds()
         phaseDuration = TimeInterval(focusMinutes * 60)
         phaseEndsAt = date.addingTimeInterval(phaseDuration)
         pausedRemaining = 0
@@ -194,11 +223,33 @@ final class PomodoroStore {
         stopTicker()
         phase = .idle
         isPaused = false
-        currentRound = 1
-        completedRounds = 0
+        resetRounds()
         phaseEndsAt = nil
         pausedRemaining = 0
         phaseDuration = TimeInterval(focusMinutes * 60)
+    }
+
+    private func resetRounds() {
+        currentRound = 1
+        completedRounds = 0
+        skippedRounds = []
+        sessionFocusedSeconds = 0
+    }
+
+    /// Moves to `next`: under way at once, or waiting for Start when "auto-start next" is off.
+    private func begin(_ next: PomodoroPhase, at date: Date) {
+        phase = next
+        phaseDuration = TimeInterval((next == .breakTime ? breakMinutes : focusMinutes) * 60)
+        isPaused = !autoStartNext
+        if autoStartNext {
+            phaseEndsAt = date.addingTimeInterval(phaseDuration)
+            pausedRemaining = 0
+            startTicker()
+        } else {
+            phaseEndsAt = nil
+            pausedRemaining = phaseDuration
+            stopTicker()
+        }
     }
 
     func selectPreset(_ newPreset: PomodoroPreset, at date: Date = .now) {
@@ -263,37 +314,18 @@ final class PomodoroStore {
         case .idle:
             return
         case .focus:
-            if currentRound >= totalRounds {
+            if isLastRound {
                 stop()
             } else {
-                phase = .breakTime
-                phaseDuration = TimeInterval(breakMinutes * 60)
-                if autoStartNext {
-                    isPaused = false
-                    phaseEndsAt = date.addingTimeInterval(phaseDuration)
-                    pausedRemaining = 0
-                    startTicker()
-                } else {
-                    isPaused = true
-                    pausedRemaining = phaseDuration
-                    phaseEndsAt = nil
-                    stopTicker()
-                }
+                skippedRounds.insert(currentRound)
+                begin(.breakTime, at: date)
             }
         case .breakTime:
-            currentRound = min(totalRounds, currentRound + 1)
-            phase = .focus
-            phaseDuration = TimeInterval(focusMinutes * 60)
-            if autoStartNext {
-                isPaused = false
-                phaseEndsAt = date.addingTimeInterval(phaseDuration)
-                pausedRemaining = 0
-                startTicker()
+            if isLastRound {
+                stop()
             } else {
-                isPaused = true
-                pausedRemaining = phaseDuration
-                phaseEndsAt = nil
-                stopTicker()
+                currentRound += 1
+                begin(.focus, at: date)
             }
         }
     }
@@ -313,57 +345,43 @@ final class PomodoroStore {
             completedRounds += 1
             todayCompletedRounds += 1
             todayFocusedSeconds += Int(phaseDuration)
+            sessionFocusedSeconds += Int(phaseDuration)
             saveDailyStats()
             playChime(name: "Glass")
 
-            if completedRounds >= totalRounds {
-                let totalFocused = totalRounds * focusMinutes * 60
-                announce?(
-                    "All \(totalRounds) rounds done!",
-                    "Session complete · \(PomodoroFormat.focusedSummary(totalFocused)) focused"
-                )
-                stop()
+            if isLastRound {
+                finishSession()
             } else {
                 announce?(
                     "Focus done — \(breakMinutes) min break",
-                    "Round \(completedRounds) of \(totalRounds) · Step away, no phone"
+                    "Round \(currentRound) of \(totalRounds) · Step away, no phone"
                 )
-                phase = .breakTime
-                phaseDuration = TimeInterval(breakMinutes * 60)
-                if autoStartNext {
-                    isPaused = false
-                    phaseEndsAt = date.addingTimeInterval(phaseDuration)
-                    pausedRemaining = 0
-                    startTicker()
-                } else {
-                    isPaused = true
-                    pausedRemaining = phaseDuration
-                    phaseEndsAt = nil
-                    stopTicker()
-                }
+                begin(.breakTime, at: date)
             }
 
         case .breakTime:
             playChime(name: "Purr", fallback: "Ping")
-            currentRound = min(totalRounds, currentRound + 1)
+            if isLastRound {
+                finishSession()
+                return
+            }
+            currentRound += 1
             announce?(
                 "Break's over — Round \(currentRound) of \(totalRounds)",
                 "\(focusMinutes) min focus"
             )
-            phase = .focus
-            phaseDuration = TimeInterval(focusMinutes * 60)
-            if autoStartNext {
-                isPaused = false
-                phaseEndsAt = date.addingTimeInterval(phaseDuration)
-                pausedRemaining = 0
-                startTicker()
-            } else {
-                isPaused = true
-                pausedRemaining = phaseDuration
-                phaseEndsAt = nil
-                stopTicker()
-            }
+            begin(.focus, at: date)
         }
+    }
+
+    private func finishSession() {
+        announce?(
+            completedRounds >= totalRounds
+                ? "All \(completedRounds) rounds done!"
+                : "Session done — \(completedRounds) of \(totalRounds) rounds",
+            "Session complete · \(PomodoroFormat.focusedSummary(sessionFocusedSeconds)) focused"
+        )
+        stop()
     }
 
     // MARK: Persistence & Timer
@@ -439,6 +457,7 @@ final class PomodoroStore {
         self.isPaused = isPaused
         self.currentRound = currentRound
         self.completedRounds = completedRounds
+        self.skippedRounds = []
         self.phaseDuration = phaseDuration
         self.now = now
         if phase == .idle {

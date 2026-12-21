@@ -49,7 +49,7 @@ enum CodexAppServer {
         if let custom = ProcessInfo.processInfo.environment["CODEX_HOME"], !custom.isEmpty { environment["CODEX_HOME"] = custom }
         if let tmp = ProcessInfo.processInfo.environment["TMPDIR"] { environment["TMPDIR"] = tmp }
         process.environment = environment
-        let input = Pipe(), output = Pipe()
+        let input = ChildProcess.inputPipe(), output = Pipe()
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -57,8 +57,7 @@ enum CodexAppServer {
         do { try process.run() } catch { return .failed(error.localizedDescription) }
 
         // Stopped at the deadline whatever happens (the read below then ends: its pipe closes).
-        let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+        let deadline = ChildProcess.stop(process, after: timeout)
         defer { deadline.cancel() }
 
         let requests: [[String: Any]] = [
@@ -92,7 +91,7 @@ enum CodexAppServer {
         try? input.fileHandleForWriting.close() // end of input: the app-server exits
         let exited = DispatchSemaphore(value: 0)
         DispatchQueue.global().async { process.waitUntilExit(); exited.signal() }
-        if exited.wait(timeout: .now() + 3) == .timedOut { process.terminate() }
+        if exited.wait(timeout: .now() + 3) == .timedOut { ChildProcess.stop(process) }
 
         guard let answer else { return .failed(process.isRunning ? "no answer" : "no answer (exit \(process.terminationStatus))") }
         guard let result = answer["result"] as? [String: Any] else {

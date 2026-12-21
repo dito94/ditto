@@ -376,8 +376,8 @@ struct AntigravityUsageReader {
 
     /// Aggregated buckets since `cutoff`, with project folder names and whether the cache changed.
     mutating func buckets(since cutoff: Date) -> (buckets: [UsageBucket], projects: [String: String], dirty: Bool) {
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-        guard let items = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+        guard let items = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                                                                       options: .skipsHiddenFiles)
         else { return ([], [:], false) }
         let folders = workspaces()
         var seen = Set<URL>()
@@ -385,8 +385,10 @@ struct AntigravityUsageReader {
         var projects: [String: String] = [:]
         var dirty = false
         for url in items where url.pathExtension == "db" {
-            guard let values = try? url.resourceValues(forKeys: keys), let modified = values.contentModificationDate, modified >= cutoff else { continue }
-            let size = values.fileSize ?? 0
+            // With its write-ahead log: a conversation under way is written there, its database only now and then.
+            guard let stamp = AntigravityScanner.fileStamp(for: url), stamp.modified >= cutoff else { continue }
+            let modified = stamp.modified
+            let size = stamp.dbSize + max(0, stamp.walSize)
             seen.insert(url)
             let id = url.deletingPathExtension().lastPathComponent
             var entryBuckets: [UsageBucket]
@@ -461,7 +463,8 @@ struct AntigravityUsageReader {
             SQLiteReader.withBlob(stmt, 1) { blob in
                 guard let usage = ProtoReader.message(field: 9, in: blob),
                       let date = AntigravityScanner.createdAt(blob) else { return }
-                func n(_ field: Int) -> Int { Int(ProtoReader.varint(field: field, in: usage) ?? 0) }
+                // (Bounded: a garbled number must neither overflow an Int nor the sums below.)
+                func n(_ field: Int) -> Int { Int(min(ProtoReader.varint(field: field, in: usage) ?? 0, 1 << 40)) }
                 let output = max(n(3), n(9) + n(10))
                 guard n(2) + n(5) + output > 0 else { return }
                 let model = ProtoReader.varint(field: 1, in: usage).map { names[$0] ?? Self.knownModel($0) } ?? "antigravity"

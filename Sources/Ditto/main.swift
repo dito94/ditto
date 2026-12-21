@@ -83,14 +83,16 @@ MainActor.assumeIsolated {
 
     // `Clawdio --remind-selftest`: the approval reminder schedule on a simulated clock (no sessions read).
     if CommandLine.arguments.contains("--remind-selftest") {
-        ApprovalReminders.selfTest().forEach { print($0) }
-        exit(0)
+        let lines = ApprovalReminders.selfTest()
+        lines.forEach { print($0) }
+        exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
     }
 
     // `Clawdio --pace-selftest`: the 5h pace forecast and limit alerts on made-up readings (nothing saved, no network).
     if CommandLine.arguments.contains("--pace-selftest") {
-        LimitPace.selfTest().forEach { print($0) }
-        exit(0)
+        let lines = LimitPace.selfTest()
+        lines.forEach { print($0) }
+        exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
     }
 
     // `Clawdio --pomodoro-selftest`: Pomodoro presets, timer ticks, pause/resume, transitions and stats.
