@@ -5,7 +5,7 @@ import os
 /// `Clawdio --cloud-selftest`: Claude Code's cloud sessions counted in the token figures (`CloudUsage`), on made-up
 /// answers from the cloud-session API (no request is sent, none of your sessions read): which events count, paging and
 /// resuming from the cursor, bridge sessions and old ones left alone, back-off, the saved file, and one count per call
-/// when a local transcript has it too.
+/// when a local transcript has it too; the runs of scheduled tasks.
 ///
 /// `Clawdio --scan-cloud`: your cloud sessions as Ditto reads them (live, into a temp file): per session its kind, how
 /// many calls and tokens, the days they span. Numbers only.
@@ -25,14 +25,23 @@ enum CloudSelftest {
         var list: [[String: Any]] = []
         /// Pages per session id, by the cursor asked with ("" = none).
         var pages: [String: [String: [String: Any]]] = [:]
+        /// The scheduled tasks; the runs of each, by the cursor asked with; and each run's newest events (newest first).
+        var tasks: [[String: Any]] = []
+        var runs: [String: [String: [String: Any]]] = [:]
+        var ends: [String: [[String: Any]]] = [:]
         var status = 200
         private(set) var asked: [String] = []
 
         func answer(_ path: String, _ query: [URLQueryItem]) -> (Int, Data?) {
             lock.lock(); defer { lock.unlock() }
             let cursor = query.first { $0.name == "cursor" }?.value ?? ""
-            asked.append(path + (cursor.isEmpty ? "" : "@" + cursor))
+            let task = query.first { $0.name == "trigger_id" }?.value
+            let newest = query.contains { $0.name == "sort_order" && $0.value == "desc" } && ends[String(path.split(separator: "/").dropFirst(3).first ?? "")] != nil
+            asked.append(path + (task.map { "?" + $0 } ?? "") + (newest ? "!" : "") + (cursor.isEmpty ? "" : "@" + cursor))
             guard status == 200 else { return (status, nil) }
+            if path == CloudUsage.tasksPath { return (200, try? JSONSerialization.data(withJSONObject: ["data": tasks, "has_more": false] as [String: Any])) }
+            if let task { return (200, try? JSONSerialization.data(withJSONObject: runs[task]?[cursor] ?? ["data": []])) }
+            if newest { return (200, try? JSONSerialization.data(withJSONObject: ["data": ends[String(path.split(separator: "/")[3])]!])) }
             if path == "/v1/code/sessions" { return (200, try? JSONSerialization.data(withJSONObject: ["data": list, "resume_token": "x"])) }
             let id = path.split(separator: "/")[3]
             let page = pages[String(id)]?[cursor] ?? ["data": [], "next_cursor": NSNull()]
@@ -121,7 +130,7 @@ enum CloudSelftest {
         let read = await cloud.records(since: cutoff)
         let outputs = Dictionary(uniqueKeysWithValues: read.records.map { ($0.key, $0.output) })
         out.check("pass: both pages read, from the cursor", api.asked == ["/v1/code/sessions", "/v1/code/sessions/cse_cloud/events",
-                                                                          "/v1/code/sessions/cse_cloud/events@5"], api.asked.joined(separator: " "))
+                                                                          "/v1/code/sessions/cse_cloud/events@5", "/v1/code/triggers"], api.asked.joined(separator: " "))
         out.check("pass: bridge and old sessions not fetched", !api.asked.contains { $0.contains("cse_bridge") || $0.contains("cse_old") })
         out.check("pass: a finished turn counts its totals per model (sub-agents included), its messages don't twice",
                   added && outputs == ["cloud|cse_cloud|5|claude-opus-5-5": 1000, "cloud|cse_cloud|5|claude-haiku-5-5": 5, "msg_2|req_1": 30],
@@ -196,6 +205,7 @@ enum CloudSelftest {
         await timeZone(&out, root: root)
         await notch(&out)
         await stuckPage(&out)
+        await scheduled(&out)
         return (out.lines + [out.failed == 0 ? "all \(out.lines.count) checks passed" : "\(out.failed) failed"], out.failed == 0)
     }
 
@@ -251,6 +261,83 @@ enum CloudSelftest {
         await usage.pass(cutoff: Date.now.addingTimeInterval(-86400))
         let asked = count.withLock { $0 }
         out.check("a page that leads nowhere is asked once", asked == 1, "\(asked)")
+    }
+
+    /// Scheduled tasks: their runs, which the plain session list leaves out.
+    static func scheduled(_ out: inout Out) async {
+        let cutoff = CloudUsage.date("2026-11-23T00:00:00Z")!
+        let api = FakeAPI()
+        func run(_ id: String, _ last: String, worker: String = "idle") -> [String: Any] {
+            ["id": id, "environment_kind": "anthropic_cloud", "worker_status": worker, "last_event_at": last, "config": ["sources": []]]
+        }
+        func end(_ seq: Int, _ at: String, input: Int, write: Int, hour: Int) -> [String: Any] {
+            ["sequence_num": seq, "created_at": at, "payload": ["type": "result", "modelUsage": ["claude-opus-5-6": [
+                "inputTokens": input, "outputTokens": 5, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": write,
+                "cacheCreationEphemeral1hInputTokens": hour, "cacheCreationEphemeral5mInputTokens": write - hour]]] as [String: Any]]
+        }
+        api.tasks = [["id": "trig_hourly", "last_fired_at": "2026-12-22T08:09:00Z"], ["id": "trig_old", "last_fired_at": "2026-10-01T08:00:00Z"], ["id": "trig_never"]]
+        api.runs["trig_hourly"] = [
+            "": ["data": [run("cse_r4", "2026-12-22T08:12:00Z", worker: "running"), run("cse_r3", "2026-12-22T07:10:00Z")], "next_cursor": "p2"],
+            "p2": ["data": [run("cse_r2", "2026-12-21T07:10:00Z"), run("cse_r1", "2026-11-01T07:10:00Z")], "next_cursor": "p3"],
+        ]
+        api.ends["cse_r3"] = [end(900, "2026-12-22T07:10:00Z", input: 30, write: 300, hour: 200), assistant(899, id: "msg_r3", output: 9)]
+        api.ends["cse_r2"] = [other(40, type: "system")] // stopped halfway: no totals at its end
+        api.pages["cse_r2"] = ["": ["data": [assistant(1, id: "msg_r2", output: 7, at: "2026-12-21T07:10:00.000Z")], "next_cursor": NSNull()]]
+        api.pages["cse_r4"] = ["": ["data": [assistant(1, id: "msg_r4", output: 3, at: "2026-12-22T08:10:00.000Z")], "next_cursor": NSNull()]]
+        let file = FileManager.default.temporaryDirectory.appending(path: "clawdio-cloud-runs-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let cloud = CloudUsage(file: file, fetch: { path, query in api.answer(path, query) })
+        let added = await cloud.pass(cutoff: cutoff)
+        let read = await cloud.records(since: cutoff)
+        out.check("scheduled: only tasks that ran in the window, back to its start",
+                  api.asked == ["/v1/code/sessions", "/v1/code/triggers", "/v1/code/sessions?trig_hourly", "/v1/code/sessions/cse_r4/events",
+                                "/v1/code/sessions/cse_r3/events!", "/v1/code/sessions?trig_hourly@p2", "/v1/code/sessions/cse_r2/events!",
+                                "/v1/code/sessions/cse_r2/events"], api.asked.joined(separator: " "))
+        let finished = read.records.first { $0.key == "cloud|cse_r3|900|claude-opus-5-6" }
+        out.check("scheduled: a finished run counts its totals, read from its end", added && finished?.input == 30 && finished?.cacheRead == 1000
+                    && !read.records.contains { $0.key.hasPrefix("msg_r3") })
+        out.check("scheduled: cache writes split into 5 minutes and 1 hour", finished?.write5m == 100 && finished?.write1h == 200)
+        out.check("scheduled: one stopped halfway or still running counts its messages", Set(read.records.map(\.key)) ==
+                    ["cloud|cse_r3|900|claude-opus-5-6", "msg_r2|req_1", "msg_r4|req_1"], read.records.map(\.key).joined(separator: " "))
+        out.check("scheduled: named so in the figures", read.projects["cloud:Scheduled tasks"] == "Scheduled tasks · cloud")
+
+        api.clear()
+        let again = await cloud.pass(cutoff: cutoff)
+        out.check("scheduled: nothing new → one request per task, on top of the session list",
+                  !again && api.asked == ["/v1/code/sessions", "/v1/code/sessions?trig_hourly"], api.asked.joined(separator: " "))
+
+        // The running one ends: only what follows is read, its totals replace its messages.
+        api.clear()
+        api.runs["trig_hourly"]?[""] = ["data": [run("cse_r4", "2026-12-22T08:15:00Z"), run("cse_r3", "2026-12-22T07:10:00Z")], "next_cursor": "p2"]
+        api.pages["cse_r4"]?["1"] = ["data": [end(2, "2026-12-22T08:15:00Z", input: 44, write: 10, hour: 10)], "next_cursor": NSNull()]
+        _ = await cloud.pass(cutoff: cutoff)
+        let ended = await cloud.records(since: cutoff).records
+        out.check("scheduled: a run that ends counts its totals instead", ended.contains { $0.key == "cloud|cse_r4|2|claude-opus-5-6" && $0.input == 44 }
+                    && !ended.contains { $0.key.hasPrefix("msg_r4") } && api.asked.contains("/v1/code/sessions/cse_r4/events@1"), api.asked.joined(separator: " "))
+
+        // More runs than one pass takes: the newest first, the rest next time.
+        let many = FakeAPI()
+        many.tasks = [["id": "trig_many", "last_fired_at": "2026-12-22T08:09:00Z"]]
+        let count = CloudUsage.runsPerPass + 20
+        many.runs["trig_many"] = ["": ["data": (0..<count).map { run("cse_m\($0)", "2026-12-22T07:10:00Z") }]]
+        for index in 0..<count { many.ends["cse_m\(index)"] = [end(9, "2026-12-22T07:10:00Z", input: 1, write: 0, hour: 0)] }
+        let busy = CloudUsage(file: nil, fetch: { path, query in many.answer(path, query) })
+        _ = await busy.pass(cutoff: cutoff)
+        let first = await busy.records(since: cutoff).records.count
+        _ = await busy.pass(cutoff: cutoff)
+        let second = await busy.records(since: cutoff).records.count
+        out.check("scheduled: many runs → over several passes", first == CloudUsage.runsPerPass && second == count, "\(first) \(second)")
+
+        // No scheduled tasks for this account: the sessions still count, and it isn't asked for at every pass.
+        let refusals = OSAllocatedUnfairLock(initialState: 0)
+        let without = CloudUsage(file: nil, fetch: { path, _ in
+            if path == CloudUsage.tasksPath { refusals.withLock { $0 += 1 }; return (404, nil) }
+            return (200, try? JSONSerialization.data(withJSONObject: ["data": []]))
+        })
+        _ = await without.pass(cutoff: cutoff)
+        _ = await without.pass(cutoff: cutoff)
+        let refused = refusals.withLock { $0 }
+        out.check("scheduled: refused → not asked again at once", refused == 1, "\(refused)")
     }
 
     /// Cloud sessions in the notch (`CloudSessions`): each state, the tool in hand, what is left out, how often it reads.

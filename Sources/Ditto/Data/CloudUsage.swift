@@ -13,6 +13,10 @@ import Foundation
 /// cloud-usage.json, with how far each session has been read, so a pass only fetches what was added since.
 /// Left out: `bridge` sessions (a local session shown on claude.ai through Remote Control: its transcript is here
 /// already) and events replayed from before a move to the cloud (`historical`, `isReplay`).
+/// Scheduled tasks (2026-12-22, the owner: "there were cloud scheduled tasks. It seems you are not counting them"): each
+/// run is a cloud session of its own that the plain list leaves out; it only comes when asked for by its task
+/// (`?trigger_id=`, the tasks from `/v1/code/triggers`). A run that is over is read from its end, where its totals are: one
+/// request, however long it was.
 actor CloudUsage {
     static let shared = CloudUsage()
 
@@ -36,6 +40,8 @@ actor CloudUsage {
         var output = 0
         var cacheRead = 0
         var cacheWrite = 0
+        /// How much of `cacheWrite` was for an hour (dearer); nil when the totals don't say.
+        var write1h: Int?
     }
 
     struct Session: Codable, Equatable {
@@ -54,6 +60,8 @@ actor CloudUsage {
 
     struct Saved: Codable {
         var sessions: [String: Session] = [:]
+        /// The scheduled tasks whose runs have been read back to the start of the window: from then on only what is new.
+        var caughtUp: Set<String>?
     }
 
     private var saved: Saved
@@ -67,6 +75,12 @@ actor CloudUsage {
 
     /// At most this many pages of events per session per pass (50 events a page); the rest next pass.
     static let pagesPerPass = 400
+    /// At most this many scheduled runs read per pass, newest first (a month of an hourly task is hundreds of them).
+    static let runsPerPass = 100
+
+    /// The scheduled tasks that ran within the window, and when they were last listed (a big answer, that rarely changes).
+    private var tasks: [String] = []
+    private var tasksRead = Date.distantPast
 
     init(file: URL? = CloudUsage.defaultFile, fetch: Fetch? = nil) {
         self.file = file
@@ -140,8 +154,15 @@ actor CloudUsage {
                 changed = true
             }
         }
-        // Gone from the list and nothing left in the window: forgotten.
+        var budget = Self.runsPerPass
+        for task in await recentTasks(cutoff: cutoff) where Date.now >= backoffUntil {
+            let runs = await readRuns(of: task, cutoff: cutoff, listed: &listed, budget: &budget)
+            changed = changed || runs.changed
+            added = added || runs.added
+        }
+        // Gone from the list, quiet since before the window and nothing left in it: forgotten.
         for (id, session) in saved.sessions where !listed.contains(id)
+            && (session.readUpTo.flatMap(Self.date) ?? .distantPast) < cutoff
             && !(Array(session.records.values) + Array(session.pending.values)).contains(where: { $0.date >= cutoff }) {
             saved.sessions[id] = nil
             changed = true
@@ -149,6 +170,96 @@ actor CloudUsage {
         }
         if changed { save() }
         return added
+    }
+
+    /// The scheduled tasks that ran since `cutoff`, listed again every 30 minutes.
+    private func recentTasks(cutoff: Date) async -> [String] {
+        guard abs(Date.now.timeIntervalSince(tasksRead)) > 1800 else { return tasks }
+        let (status, body) = await fetch(Self.tasksPath, [])
+        guard status == 200, let body,
+              let list = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["data"] as? [[String: Any]] else {
+            // Not for this account (or no longer): not asked for at every pass. It must not hold up the sessions either.
+            if status == 429 { note(status) } else if (400..<500).contains(status) { tasksRead = .now }
+            return tasks
+        }
+        tasksRead = .now
+        tasks = list.compactMap { task in
+            guard let id = task["id"] as? String, let last = (task["last_fired_at"] as? String).flatMap(Self.date), last >= cutoff else { return nil }
+            return id
+        }
+        return tasks
+    }
+
+    /// Reads the runs of a scheduled task that moved since they were last read, the most recent first: back to `cutoff`
+    /// the first time (over several passes if there are many), then down to the first page with nothing new.
+    private func readRuns(of task: String, cutoff: Date, listed: inout Set<String>, budget: inout Int) async -> (changed: Bool, added: Bool) {
+        let caughtUp = saved.caughtUp?.contains(task) ?? false
+        var changed = false, added = false, complete = false, missed = false
+        var cursor: String?
+        pages: while true {
+            var query = [URLQueryItem(name: "trigger_id", value: task)]
+            if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+            let (status, body) = await fetch("/v1/code/sessions", query)
+            guard status == 200, let body, let page = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  let runs = page["data"] as? [[String: Any]] else {
+                note(status)
+                break
+            }
+            var isNew = false, isOver = runs.isEmpty
+            for item in runs {
+                guard let id = item["id"] as? String, item["environment_kind"] as? String != "bridge" else { continue }
+                let last = item["last_event_at"] as? String
+                if let last, let date = Self.date(last), date < cutoff { isOver = true; continue }
+                listed.insert(id)
+                let before = saved.sessions[id]
+                if let read = before?.readUpTo, read == last { continue }
+                isNew = true
+                guard budget > 0 else { break pages }
+                budget -= 1
+                let project = Self.projectName(item)
+                var session = before ?? Session(project: project == "Cloud" ? "Scheduled tasks" : project)
+                var finished = false
+                if session.cursor == nil, item["worker_status"] as? String != "running" { finished = await readEnd(id, into: &session) }
+                if !finished { finished = await read(id, into: &session) }
+                if finished { session.readUpTo = last } else { missed = true }
+                if session != before {
+                    if session.records != before?.records ?? [:] || session.pending != before?.pending ?? [:] { added = true }
+                    saved.sessions[id] = session
+                    changed = true
+                }
+                if Date.now < backoffUntil { break pages }
+            }
+            let next = page["next_cursor"] as? String ?? ""
+            if isOver || next.isEmpty || next == cursor || (caughtUp && !isNew) { complete = !missed; break }
+            cursor = next
+        }
+        if complete != caughtUp {
+            var all = saved.caughtUp ?? []
+            if complete { all.insert(task) } else { all.remove(task) }
+            saved.caughtUp = all
+            changed = true
+        }
+        return (changed, added)
+    }
+
+    /// A run that is over and hasn't been read at all: its newest events, where the last turn's totals are. False (and
+    /// nothing read) when they aren't there, as when it was stopped halfway.
+    private func readEnd(_ id: String, into session: inout Session) async -> Bool {
+        let (status, body) = await fetch("/v1/code/sessions/\(id)/events", [URLQueryItem(name: "sort_order", value: "desc"),
+                                                                           URLQueryItem(name: "limit", value: "50")])
+        guard status == 200, let body,
+              let events = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["data"] as? [[String: Any]],
+              let newest = events.first?["sequence_num"], events.contains(where: Self.isTurnEnd) else { return false }
+        for event in events.reversed() { Self.apply(event, to: &session, id: id) }
+        session.cursor = "\(newest)"
+        return true
+    }
+
+    /// A turn's `result` with its totals (not a replayed one).
+    static func isTurnEnd(_ event: [String: Any]) -> Bool {
+        guard let payload = event["payload"] as? [String: Any] else { return false }
+        return payload["type"] as? String == "result" && payload["modelUsage"] is [String: Any]
+            && (payload["historical"] as? Bool) != true && (payload["isReplay"] as? Bool) != true
     }
 
     /// Reads `id`'s events after `session.cursor`, page by page; true when it got to the end.
@@ -190,19 +301,23 @@ actor CloudUsage {
                 guard let fields = value as? [String: Any] else { continue }
                 func n(_ key: String) -> Int { (fields[key] as? NSNumber)?.intValue ?? 0 }
                 let now = Totals(input: n("inputTokens"), output: n("outputTokens"), cacheRead: n("cacheReadInputTokens"),
-                                 cacheWrite: n("cacheCreationInputTokens"))
+                                 cacheWrite: n("cacheCreationInputTokens"),
+                                 write1h: (fields["cacheCreationEphemeral1hInputTokens"] as? NSNumber)?.intValue)
                 var before = session.totals[model] ?? Totals()
                 // Went down: the session started counting again (restarted).
                 if now.input < before.input || now.output < before.output || now.cacheRead < before.cacheRead || now.cacheWrite < before.cacheWrite {
                     before = Totals()
                 }
                 session.totals[model] = now
-                guard now != before else { continue }
+                guard (now.input, now.output, now.cacheRead, now.cacheWrite) != (before.input, before.output, before.cacheRead, before.cacheWrite) else { continue }
                 var record = Record(key: "cloud|\(id)|\(sequence)|\(model)", date: ended, model: model)
                 record.input = now.input - before.input
                 record.output = now.output - before.output
                 record.cacheRead = now.cacheRead - before.cacheRead
-                record.write5m = now.cacheWrite - before.cacheWrite // (the totals don't split cache writes by lifetime)
+                // (Totals from before December 2026 don't split cache writes by lifetime: all counted as 5 minutes.)
+                let writes = now.cacheWrite - before.cacheWrite
+                record.write1h = min(max((now.write1h ?? 0) - (before.write1h ?? 0), 0), writes)
+                record.write5m = writes - record.write1h
                 session.records[record.key] = record
             }
             session.pending = [:]
@@ -288,6 +403,8 @@ actor CloudUsage {
         #endif
     }
 
+    static let tasksPath = "/v1/code/triggers"
+
     /// Anthropic's API with Claude Code's sign-in (its access token, as the usage API is asked).
     static let liveFetch: Fetch = { path, query in
         guard let token = try? ClaudeCredentials.load(), !token.isExpired else { return (401, nil) }
@@ -298,6 +415,7 @@ actor CloudUsage {
         request.setValue("Bearer \(token.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.setValue("Ditto/1.0", forHTTPHeaderField: "User-Agent")
+        if path == tasksPath { request.setValue("ccr-triggers-2026-01-30", forHTTPHeaderField: "anthropic-beta") } // (404 without)
         guard let (data, response) = try? await URLSession.shared.data(for: request) else { return (-1, nil) }
         return ((response as? HTTPURLResponse)?.statusCode ?? -1, data)
     }
