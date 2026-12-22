@@ -703,22 +703,34 @@ import Foundation
         usage.setDemo(UsageSnapshot(rows: [session, weekly, fable], plan: nil, fetchedAt: now))
         out.check("hover card: Claude's 5h and 7d, then Gemini's; no Fable", AgentLimits.all(usage).map { $0.windows.map(\.label).joined(separator: " ") } == ["5h 7d", "5h 7d"],
                   "\(AgentLimits.all(usage).map { $0.windows.map(\.label) })")
+        usage.setDemoCodex([CodexLimitReading(limitId: "codex", name: nil, plan: "plus", windows: [.init(usedPercent: 10, minutes: 300, resetsAt: now.addingTimeInterval(3600)), .init(usedPercent: 20, minutes: 10080, resetsAt: now.addingTimeInterval(9e4))], readAt: now),
+                            CodexLimitReading(limitId: "codex_other", name: "GPT-5.5-Codex", plan: "plus", windows: [.init(usedPercent: 30, minutes: 300, resetsAt: now.addingTimeInterval(3600)), .init(usedPercent: 40, minutes: 10080, resetsAt: now.addingTimeInterval(9e4))], readAt: now)])
+        usage.setAgents(AgentChoice(claude: true, codex: true, antigravity: true))
+        out.check("hover card: Codex's plan limit once, not a second 5h and 7d", AgentLimits.all(usage).first { $0.agent == .codex }?.windows.map(\.percent) == [10, 20])
+        usage.setDemo(UsageSnapshot(rows: [UsageRow(id: "session", title: "", percent: 96, resetsAt: now.addingTimeInterval(-60)), weekly], plan: nil, fetchedAt: now.addingTimeInterval(-7200)))
+        out.check("a 5h window that has reset since the reading: 0 % in the notch, the card and the panel",
+                  usage.notchRings(lead: .short).first?.main.percent == 0 && AgentLimits.all(usage).first?.windows.first?.percent == 0
+                  && usage.quotaPairs.first?.first?.percent == 0 && usage.quotaPairs.first?.first?.resetsAt == nil && usage.quotaPairs.first?.last?.percent == weekly.percent)
+        usage.setAgents(all)
+        usage.setDemo(UsageSnapshot(rows: [session, weekly, fable], plan: nil, fetchedAt: now))
         out.check("panel: Claude's two limits on one row, Fable only read", usage.quotaPairs.first?.map(\.id) == ["session", "weekly"]
                   && !usage.quotaPairs.joined().contains { $0.id == "fable" } && usage.rows.contains { $0.id == "fable" })
         let alert = LimitAlert(level: .warning, percent: 82, resetsAt: now.addingTimeInterval(7200), pace: PaceForecast(perHour: 20, fullAt: now.addingTimeInterval(3600), atReset: 100, resetsAt: now.addingTimeInterval(7200)))
         out.check("an alert says when it is full and when it resets", alert.detail.contains(" · full ~") && alert.detail.contains(" · resets "), alert.detail)
         out.check("the pace line too", alert.pace?.sentence("Claude 7d") { _ in "T" } == "Claude 7d full ~T · resets T")
         // The hover card's last lines: never that one limit lasts while another runs out.
-        func window(_ id: String, _ label: String, fullIn: Double?) -> AgentLimits.Window {
-            .init(id: id, label: label, percent: 50, resetsAt: now.addingTimeInterval(9e4),
-                  pace: PaceForecast(perHour: 1, fullAt: fullIn.map { now.addingTimeInterval($0) }, atReset: 64, resetsAt: now.addingTimeInterval(9e4)))
+        func window(_ id: String, _ label: String, fullIn: Double?, percent: Double = 50) -> AgentLimits.Window {
+            .init(id: id, label: label, percent: percent, resetsAt: now.addingTimeInterval(9e4),
+                  pace: percent >= 99.5 ? nil : PaceForecast(perHour: 1, fullAt: fullIn.map { now.addingTimeInterval($0) }, atReset: 64, resetsAt: now.addingTimeInterval(9e4)))
         }
-        func lines(_ limits: [AgentLimits]) -> [String] { AgentLimits.forecasts(limits).map { $0.pace.sentence($0.name) { _ in "T" } } }
+        func lines(_ limits: [AgentLimits]) -> [String] { AgentLimits.forecasts(limits).map { $0.text { _ in "T" } } }
         let gemini = AgentLimits(agent: .antigravity, windows: [window("g5", "5h", fullIn: 60)])
         out.check("forecasts: the week runs out, so not that the 5 hours last",
                   lines([AgentLimits(agent: .claude, windows: [window("session", "5h", fullIn: nil), window("weekly", "7d", fullIn: 3600)])]) == ["7d full ~T · resets T"])
         out.check("forecasts: soonest first, with the agent's name", lines([AgentLimits(agent: .claude, windows: [window("session", "5h", fullIn: nil), window("weekly", "7d", fullIn: 3600)]), gemini])
                   == ["Gemini 5h full ~T · resets T", "Claude 7d full ~T · resets T"])
+        out.check("forecasts: the week is used up, so not that the 5 hours last",
+                  lines([AgentLimits(agent: .claude, windows: [window("session", "5h", fullIn: nil), window("weekly", "7d", fullIn: nil, percent: 100)])]) == ["7d used up · resets T"])
         out.check("forecasts: none runs out, the 5 hours last", lines([AgentLimits(agent: .claude, windows: [window("session", "5h", fullIn: nil), window("weekly", "7d", fullIn: nil)])])
                   == ["5h lasts at this pace · ~64% at reset"])
     }

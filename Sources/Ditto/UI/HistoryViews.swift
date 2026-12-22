@@ -140,6 +140,12 @@ struct ThreadPage: View {
                         ForEach(store.thread) { message in
                             bubble(message).id(message.id)
                         }
+                        if store.thread.isEmpty, store.threadID == sessionID {
+                            Text(session?.source == .antigravity ? "Antigravity's messages can't be read here." : "No messages yet.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.45))
+                                .padding(.top, 24)
+                        }
                         Color.clear.frame(height: 1).id("bottom")
                     }
                 }

@@ -71,6 +71,9 @@ final class NotchState {
     /// task. Read by the controller on mouse moves, never by a view.
     @ObservationIgnored var hoverCard: CGSize?
 
+    /// A click has just brought up a task's app: the controller lets go of the pointer without waiting for it to move.
+    @ObservationIgnored var onTaskOpened: (() -> Void)?
+
     func setHovering(_ hovering: Bool) {
         guard hovering != isHovering else { return }
         // (Measuring: someone using the notch during a run shows up in `Probe`'s lines.)

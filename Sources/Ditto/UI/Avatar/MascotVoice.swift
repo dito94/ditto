@@ -60,12 +60,17 @@ final class LineDeck {
     private var lastDealt: [String: String] = [:]
     private var dealt: [UUID: (character: AvatarCharacter, line: String?)] = [:]
 
+    /// "5h", "5-hour", "5 HOURS", "five-hour"…
+    static func namesFiveHours(_ line: String) -> Bool {
+        line.range(of: "(5|five)[ -]?h", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     func line(for announcement: Announcement, character: AvatarCharacter) -> String? {
         if let hit = dealt[announcement.id], hit.character == character { return hit.line }
         var (name, pool) = character.voice.pool(for: announcement.kind)
         // Another limit than Claude's 5 hours: not the lines that name it (a deck of its own, so none is dealt from it).
         if announcement.kind.isLimit, !announcement.fiveHour {
-            pool.removeAll { $0.contains("5h") }
+            pool.removeAll(where: Self.namesFiveHours)
             name += ".other"
         }
         var line: String?

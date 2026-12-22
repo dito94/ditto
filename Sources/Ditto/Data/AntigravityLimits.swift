@@ -200,6 +200,15 @@ enum AntigravityLimits {
         }
     }
 
+    /// How long a window is; nil: one not known here, whose pace can't be told.
+    static func minutes(ofWindow window: String) -> Int? {
+        switch shortWindowLabel(window) {
+        case "5h": 300
+        case "7d": 7 * 1440
+        default: nil
+        }
+    }
+
     static func shortWindowLabel(_ window: String) -> String {
         switch window.lowercased() {
         case "5h": "5h"

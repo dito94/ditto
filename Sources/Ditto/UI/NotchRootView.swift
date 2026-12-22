@@ -233,6 +233,7 @@ struct NotchRootView: View {
         if SessionOpener.open(session) {
             state.setHovering(false)
             state.setExpanded(false)
+            state.onTaskOpened?()
         } else {
             withAnimation(.snappy(duration: 0.3)) { state.page = .thread(session.id) }
             state.setExpanded(true)
@@ -246,14 +247,16 @@ struct NotchRootView: View {
         return !sessions.active.isEmpty || !usage.rows.isEmpty || !usage.antigravityGroups.isEmpty || pomodoro.isActive
     }
 
+    /// The hover card's size, as last laid out.
+    @State private var cardSize: CGSize?
+
     private var hoverCard: some View {
         ZStack {
             if showsHoverCard {
                 ActiveSessionsCard(usage: usage, sessions: sessions, clock: settings.taskTimer, pomodoro: pomodoro)
                     .contentShape(Rectangle())
                     .onTapGesture { state.setExpanded(true) } // clear of its tasks: like the pill
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { state.hoverCard = $0 }
-                    .onDisappear { state.hoverCard = nil }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
                     // (Reduce Motion: only fades, so its background is always there.)
                     .modifier(DropletModifier(progress: 1, gap: NotchGeometry.hoverCardGap), when: reduceMotion)
                     .transition(.droplet(gap: NotchGeometry.hoverCardGap, calm: reduceMotion))
@@ -261,6 +264,8 @@ struct NotchRootView: View {
         }
         .padding(.top, state.geometry.notchSize.height + state.geometry.hoverGrow.height + NotchGeometry.hoverCardGap)
         .animation(.droplet(falling: showsHoverCard, calm: reduceMotion), value: showsHoverCard)
+        // By what shows, not by the card's own coming and going: left and entered again at once, the old one goes last.
+        .onChange(of: showsHoverCard ? cardSize : nil, initial: true) { _, size in state.hoverCard = size }
     }
 
     var body: some View {
@@ -1019,9 +1024,12 @@ private struct ActiveSessionsCard: View {
                 }
                 if !limits.isEmpty {
                     if !list.isEmpty { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5) }
-                    ForEach(limits) { AgentLimitsRow(limits: $0, signedOut: usage.needsSignIn, now: context.date, revealed: revealed) }
+                    ForEach(limits) {
+                        AgentLimitsRow(limits: $0, signedOut: usage.needsSignIn, stale: usage.snapshot.map { context.date.timeIntervalSince($0.fetchedAt) > 20 * 60 } ?? false,
+                                       now: context.date, revealed: revealed)
+                    }
                 }
-                ForEach(AgentLimits.forecasts(limits)) { PaceLine(name: $0.name, pace: $0.pace) }
+                ForEach(AgentLimits.forecasts(limits)) { PaceLine(forecast: $0) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)

@@ -102,7 +102,8 @@ actor CloudSessions {
             session.liveStatus = .waiting
             session.waitingFor = pending == "AskUserQuestion" ? "input needed" : "permission prompt"
             session.statusSince = last
-        case "running":
+        // (Its worker can die without a word, "running" for ever: two hours without an event is not work.)
+        case "running" where now.timeIntervalSince(last) < 2 * 3600:
             session.state = .working
             session.pendingTool = tool
             session.liveStatus = .busy

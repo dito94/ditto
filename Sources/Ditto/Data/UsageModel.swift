@@ -9,6 +9,12 @@ struct UsageRow: Identifiable, Equatable, Codable {
     let resetsAt: Date?
     /// The usage API's own verdict on this limit, when it gives one (see `LimitLevel(severity:)`).
     var severity: String? = nil
+
+    /// As it stands at `now`: a window that has reset since the reading has nothing used in it, and no known end.
+    func current(at now: Date) -> UsageRow {
+        guard let end = resetsAt, end <= now else { return self }
+        return UsageRow(id: id, title: title, percent: 0, resetsAt: nil)
+    }
 }
 
 struct UsageSnapshot: Equatable, Codable {
@@ -261,8 +267,15 @@ final class UsageModel {
     /// Antigravity's remaining quota (`agy usage --json`), kept across launches.
     private(set) var antigravityReading: AntigravityQuotaReading? = AntigravityLimits.load()
 
-    /// Claude's rows when Claude is followed.
-    var claudeRows: [UsageRow] { showClaude ? snapshot?.rows ?? [] : [] }
+    /// Claude's rows when Claude is followed; a window that has reset since the reading shows 0 % and no reset time, like
+    /// Codex's and Gemini's (offline, signed out or rate-limited, the last reading can be of a window long over).
+    var claudeRows: [UsageRow] {
+        _ = windowsOver
+        return showClaude ? (snapshot?.rows ?? []).map { $0.current(at: .now) } : []
+    }
+
+    /// How many windows have reset since their reading, as of the last refresh: what shows them is drawn again.
+    private var windowsOver = 0
 
     /// The panel's limit rows: Claude's, then Codex's.
     var rows: [UsageRow] { claudeRows + codexRows }
@@ -439,8 +452,9 @@ final class UsageModel {
         var rings: [NotchRing] = []
         if showClaude {
             // Without a reading: the 5-hour ring, empty (not every plan has a weekly limit).
-            let week = snapshot?.weekly.map { NotchRing.Window(label: "7d", percent: $0.percent) }
-            rings.append(ring(.claude, [.init(label: "5h", percent: snapshot?.session?.percent)] + [week].compactMap { $0 }))
+            let rows = claudeRows
+            let week = rows.first { $0.id == "weekly" }.map { NotchRing.Window(label: "7d", percent: $0.percent) }
+            rings.append(ring(.claude, [.init(label: "5h", percent: rows.first { $0.id == "session" }?.percent)] + [week].compactMap { $0 }))
         }
         if showCodex {
             let plan = codexRows.filter { $0.id.hasPrefix(CodexLimits.rowPrefix + "codex/") }
@@ -453,8 +467,7 @@ final class UsageModel {
     }
 
     private func claudeBar(_ id: String) -> NotchBar {
-        id == "weekly" ? NotchBar(id: "weekly", row: snapshot?.weekly, label: "7d", codex: false)
-                       : NotchBar(id: "session", row: snapshot?.session, label: "5h", codex: false)
+        NotchBar(id: id, row: claudeRows.first { $0.id == id }, label: id == "weekly" ? "7d" : "5h", codex: false)
     }
 
     private func codexBar(_ row: UsageRow) -> NotchBar {
@@ -667,6 +680,10 @@ final class UsageModel {
     /// window and only from a reading less than 15 minutes old.
     private func notePace() {
         let now = Date.now
+        let ends = (snapshot?.rows ?? []).map(\.resetsAt) + codexReadings.flatMap { $0.windows.map(\.resetsAt) }
+            + (antigravityReading?.groups ?? []).flatMap { $0.buckets.map(\.resetsAt) }
+        let over = ends.compactMap { $0 }.filter { $0 <= now }.count
+        if over != windowsOver { windowsOver = over }
         let row = snapshot?.session
         var changed = limitPace.roll(to: row, now: now)
         var alert: LimitLevel?
@@ -697,7 +714,7 @@ final class UsageModel {
         let now = Date.now
         var rows: [UsageRow] = []
         if showClaude, let snapshot, now.timeIntervalSince(snapshot.fetchedAt) < 15 * 60 {
-            rows += snapshot.rows.filter { $0.id != "session" }
+            rows += claudeRows.filter { $0.id != "session" }
         }
         rows += codexRows.filter { codexReadAt($0.id).map { now.timeIntervalSince($0) < 3600 } ?? false }
         if let readAt = antigravityReading?.readAt, now.timeIntervalSince(readAt) < 3600 { rows += antigravityNotchRows }
@@ -731,14 +748,9 @@ final class UsageModel {
         let minutes: Int?
         switch AgentSource(ofRow: row.id) {
         case .codex: minutes = CodexLimits.minutes(ofRow: row.id)
-        case .antigravity:
-            switch AntigravityLimits.shortWindowLabel(row.title) {
-            case "5h": minutes = 300
-            case "7d": minutes = 7 * 1440
-            default: minutes = nil
-            }
+        case .antigravity: minutes = AntigravityLimits.minutes(ofWindow: row.title)
         case .claude:
-            if row.id == "session" { return pace }
+            if row.id == "session" { return pace.flatMap { $0.resetsAt > now ? $0 : nil } }
             minutes = 7 * 1440 // the week, and the models' own weekly limits
         }
         return minutes.flatMap { PaceForecast.steady(percent: row.percent, resetsAt: row.resetsAt, minutes: $0, now: now) }
@@ -1056,7 +1068,15 @@ final class UsageModel {
     nonisolated private static let logLock = NSLock()
 
     /// Status line (never the token) appended to ~/Library/Logs/Clawdio.log.
+    #if DEBUG
+    /// A self-test's made-up sessions and limits have no place in the app's log.
+    private nonisolated static let isSelftest = CommandLine.arguments.contains { $0.hasSuffix("-selftest") }
+    #endif
+
     nonisolated static func diag(_ msg: String) {
+        #if DEBUG
+        if isSelftest { return }
+        #endif
         logLock.lock()
         defer { logLock.unlock() }
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Clawdio.log")

@@ -65,7 +65,7 @@ enum RingShots {
                 })]
                 VStack(alignment: .leading, spacing: 7) {
                     ForEach(limits) { AgentLimitsRow(limits: $0, signedOut: false, now: now) }
-                    ForEach(AgentLimits.forecasts(limits)) { PaceLine(name: $0.name, pace: $0.pace) }
+                    ForEach(AgentLimits.forecasts(limits)) { PaceLine(forecast: $0) }
                 }
                 .frame(width: 266)
             }

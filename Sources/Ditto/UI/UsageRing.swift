@@ -201,11 +201,13 @@ struct RingWing: View {
     }
 
     private func column(_ ring: NotchRing) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        // The timer takes the other window's line: once that one is used up (it is what blocks you), it is the one to say.
+        let first = since != nil && (ring.other?.percent ?? 0) >= 99.5 ? ring.other ?? ring.main : ring.main
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 3) {
                 // The dots need the room of the label and of the "%" (the ring says what the number is).
-                if dots.isEmpty { label(ring.main.label, alert: alert(ring)) }
-                number(ring.main.percent, size: 10, unit: dots.isEmpty, alert: alert(ring))
+                if dots.isEmpty { label(first.label, alert: alert(ring)) }
+                number(first.percent, size: 10, unit: dots.isEmpty, alert: alert(ring))
                 if !dots.isEmpty { SessionDots(dots: dots).scaleEffect(0.75, anchor: .leading).frame(width: 18, alignment: .leading) }
             }
             .opacity(opacity(ring))
@@ -268,7 +270,9 @@ struct AgentLimits: Identifiable {
     /// Every agent followed that has a reading, Claude first; at most four windows each, what the card has room for.
     @MainActor
     static func all(_ usage: UsageModel) -> [AgentLimits] {
-        let rows = usage.shownRows + usage.antigravityNotchRows
+        // Codex: the plan's own limit, as in the notch (a model's own would be a second "5h" and "7d"; the panel names them).
+        let plan = usage.codexRows.filter { $0.title.isEmpty }
+        let rows = usage.shownRows.filter { !CodexLimits.isCodex(rowID: $0.id) } + (plan.isEmpty ? usage.codexRows : plan) + usage.antigravityNotchRows
         return [AgentSource.claude, .codex, .antigravity].compactMap { agent in
             let windows = rows.filter { AgentSource(ofRow: $0.id) == agent }.prefix(4).map { row in
                 Window(id: row.id, label: label(row, agent: agent), percent: row.percent, resetsAt: row.resetsAt, pace: usage.forecast(row))
@@ -285,24 +289,36 @@ struct AgentLimits: Identifiable {
         }
     }
 
-    /// A limit's forecast, for the lines under the limits.
+    /// A line under the limits: one used up, or where it is heading.
     struct Forecast: Identifiable {
         let id: String
         /// "7d", or "Claude 7d" when several agents are listed.
         let name: String
-        let pace: PaceForecast
+        let usedUp: Bool
+        let resetsAt: Date?
+        let pace: PaceForecast?
+
+        /// "Claude 7d used up · resets Sun 2 PM", else the pace's sentence.
+        func text(_ time: (Date) -> String) -> String {
+            if usedUp { return "\(name) used up" + (resetsAt.map { " · resets \(time($0))" } ?? "") }
+            return pace?.sentence(name, time) ?? ""
+        }
     }
 
-    /// What the card says under the limits: those that run out before their reset, soonest first (two at most). With none,
-    /// that Claude's 5 hours last. Never that one lasts while another runs out.
+    /// What the card says under the limits (two lines at most): those used up, the longest to wait for first; those that
+    /// run out before their reset, soonest first. With none, that Claude's 5 hours last: never that one lasts while
+    /// another is used up or runs out.
     static func forecasts(_ limits: [AgentLimits]) -> [Forecast] {
         let all = limits.flatMap { agent in
-            agent.windows.compactMap { window in
-                window.pace.map { Forecast(id: window.id, name: limits.count > 1 ? "\(agent.agent.limitsName) \(window.label)" : window.label, pace: $0) }
+            agent.windows.map { window in
+                Forecast(id: window.id, name: limits.count > 1 ? "\(agent.agent.limitsName) \(window.label)" : window.label,
+                         usedUp: window.percent >= 99.5, resetsAt: window.resetsAt, pace: window.pace)
             }
         }
-        let out = all.filter(\.pace.runsOut).sorted { ($0.pace.fullAt ?? .distantFuture) < ($1.pace.fullAt ?? .distantFuture) }
-        return out.isEmpty ? all.filter { $0.id == "session" } : Array(out.prefix(2))
+        let spent = all.filter(\.usedUp).sorted { ($0.resetsAt ?? .distantPast) > ($1.resetsAt ?? .distantPast) }
+        let out = all.filter { !$0.usedUp && $0.pace?.runsOut == true }.sorted { ($0.pace?.fullAt ?? .distantFuture) < ($1.pace?.fullAt ?? .distantFuture) }
+        let worth = spent + out
+        return worth.isEmpty ? all.filter { $0.id == "session" && $0.pace != nil } : Array(worth.prefix(2))
     }
 }
 
@@ -311,6 +327,8 @@ struct AgentLimits: Identifiable {
 struct AgentLimitsRow: View {
     let limits: AgentLimits
     let signedOut: Bool
+    /// Claude's numbers are old: dimmed, as in the notch.
+    var stale = false
     let now: Date
     /// false: the rings are still empty (they fill as the card comes down).
     var revealed = true
@@ -352,6 +370,7 @@ struct AgentLimitsRow: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
         }
+        .opacity(limits.agent == .claude && stale && !signedOut ? 0.45 : 1)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

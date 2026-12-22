@@ -51,6 +51,13 @@ final class NotchController {
         // Pomodoro's phase transitions are said in the same bubble.
         PomodoroStore.shared.announce = { [weak self] line, detail in self?.sessions.announcePomodoro(line, detail: detail) }
         state.onExpandedChange = { [weak self] in self?.expandedChanged() }
+        state.onTaskOpened = { [weak self] in
+            guard let self else { return }
+            hoverTask?.cancel()
+            hoverTarget = false
+            panel.ignoresMouseEvents = true // the next click there is the app's that came up
+            scheduleUnwarm()
+        }
         state.prepareExpand = { [weak self] in await self?.prepareForExpansion() }
         escape.onPress = { [weak self] in self?.state.setExpanded(false) }
         // Fenêtre toujours à la taille du popup, transparente et traversante : on ne la redimensionne JAMAIS à

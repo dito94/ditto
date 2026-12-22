@@ -187,7 +187,8 @@ struct LimitPace: Codable {
             let eta = now.addingTimeInterval((100 - last.p) / perHour * 3600)
             // Up to the next 5 minutes: the forecast doesn't pretend to more, doesn't twitch between refreshes, and is never
             // a time already past.
-            if eta < end { fullAt = Date(timeIntervalSinceReferenceDate: (eta.timeIntervalSinceReferenceDate / 300).rounded(.up) * 300) }
+            let rounded = Date(timeIntervalSinceReferenceDate: (eta.timeIntervalSinceReferenceDate / 300).rounded(.up) * 300)
+            if rounded < end { fullAt = rounded }
         }
         return PaceForecast(perHour: (perHour * 10).rounded() / 10, fullAt: fullAt, atReset: atReset.rounded(), resetsAt: end)
     }
@@ -235,6 +236,8 @@ struct LimitAlertLog: Codable, Equatable {
         var out: [(row: UsageRow, level: LimitLevel)] = []
         for row in rows {
             if let last = given[row.id], Self.over(last, row, now: now) { given[row.id] = nil }
+            // A reading of a window that is over says nothing about the one that has begun.
+            if let end = row.resetsAt, end <= now { continue }
             guard let level = [LimitLevel(percent: row.percent), LimitLevel(severity: row.severity)].compactMap({ $0 }).max(),
                   given[row.id].map({ $0.level < level }) ?? true else { continue }
             given[row.id] = Given(level: level, end: row.resetsAt)
@@ -384,10 +387,26 @@ extension LimitPace {
             [LimitLevel.warning, .critical].allSatisfy { level in
                 (0..<12).allSatisfy { _ in
                     let said = Announcement(kind: .limit(level), line: far.line, detail: "", fiveHour: false)
-                    return !(LineDeck.shared.line(for: said, character: character) ?? "").contains("5h")
+                    return !LineDeck.namesFiveHours(LineDeck.shared.line(for: said, character: character) ?? "")
                 }
             }
         })
+        check("every way the mascots name the 5 hours is known", AvatarCharacter.allCases.allSatisfy { character in
+            [LimitLevel.warning, .critical].allSatisfy { level in
+                character.voice.pool(for: .limit(level)).1.allSatisfy { line in
+                    line.range(of: "hour|\\b5 ?h", options: [.regularExpression, .caseInsensitive]) == nil || LineDeck.namesFiveHours(line)
+                }
+            }
+        })
+        check("its end past, a window's alert isn't given again and again", {
+            var past = LimitAlertLog()
+            let gone = now.addingTimeInterval(-5)
+            _ = past.due([other("weekly", 85, now.addingTimeInterval(60))], now: now)
+            return past.due([other("weekly", 85, gone)], now: now).isEmpty && past.due([other("weekly", 85, gone)], now: now).isEmpty
+                && past.due([other("weekly", 85, half)], now: now).count == 1
+        }())
+        let over = UsageRow(id: "weekly", title: "Weekly", percent: 96, resetsAt: now.addingTimeInterval(-1), severity: "warning").current(at: now)
+        check("a window that has reset shows 0 %", over.percent == 0 && over.resetsAt == nil && over.severity == nil && other("weekly", 85, half).current(at: now).percent == 85)
         let carried = copy(42).completed(from: live, now: now)
         check("local copy keeps the window's end, the plan and the other rows", carried.session?.percent == 42 && carried.session?.resetsAt == end
               && carried.plan == "team" && carried.weekly?.percent == 13 && carried.fetchedAt == now)

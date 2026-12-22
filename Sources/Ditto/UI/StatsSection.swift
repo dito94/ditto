@@ -343,12 +343,14 @@ struct AntigravityGroupRow: View {
                     windowSuffix: AntigravityLimits.shortWindowLabel(bucket.window),
                     percent: bucket.usedPercent,
                     resetsAt: bucket.resetsAt,
-                    pace: PaceForecast.steady(percent: bucket.usedPercent, resetsAt: bucket.resetsAt,
-                                              minutes: AntigravityLimits.shortWindowLabel(bucket.window) == "5h" ? 300 : 7 * 1440),
+                    pace: AntigravityLimits.minutes(ofWindow: bucket.window).flatMap {
+                        PaceForecast.steady(percent: bucket.usedPercent, resetsAt: bucket.resetsAt, minutes: $0)
+                    },
                     readAt: readAt,
                     revealed: revealed
                 )
             }
+            if buckets.count == 1 { Color.clear.frame(maxWidth: .infinity) }
         }
         .frame(height: ExpandedLayout.rowHeight)
         .help(tooltipText(for: buckets))
@@ -498,31 +500,23 @@ private struct LimitRowItem: View {
         }
     }
 
-    /// When it resets, else how old the reading is.
-    @ViewBuilder
+    /// When it resets; else how old the reading is, once it is; else "Ready" when nothing of it is used. Always a line, blank
+    /// if need be: without it the limit would sit lower than the one beside it.
     private func metaText(percentInt: Int) -> some View {
-        if let resetsAt {
-            TimelineView(.periodic(from: .now, by: 15)) { context in
-                let left = AntigravityGroupRow.compactRemaining(until: resetsAt, from: context.date)
-                Text(t(.resetFmt, left))
-                    .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.45))
-                    .lineLimit(1)
-            }
-        } else if let readAt {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                if context.date.timeIntervalSince(readAt) > 30 * 60 {
-                    Text(AgeText.phrase(from: readAt, to: context.date, t: t))
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.45))
-                        .lineLimit(1)
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            let old = readAt.flatMap { context.date.timeIntervalSince($0) > 30 * 60 ? $0 : nil }
+            Group {
+                if let resetsAt {
+                    Text(t(.resetFmt, AntigravityGroupRow.compactRemaining(until: resetsAt, from: context.date)))
+                } else if let old {
+                    Text(AgeText.phrase(from: old, to: context.date, t: t))
+                } else {
+                    Text(percentInt == 0 ? "Ready" : " ")
                 }
             }
-        } else if percentInt == 0 {
-            Text("Ready")
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.30))
-                .lineLimit(1)
+            .font(.system(size: 10).monospacedDigit())
+            .foregroundStyle(.white.opacity(resetsAt == nil && old == nil ? 0.30 : 0.45))
+            .lineLimit(1)
         }
     }
 }

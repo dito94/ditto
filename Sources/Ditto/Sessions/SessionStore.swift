@@ -56,6 +56,8 @@ final class SessionStore {
     private(set) var announcement: Announcement?
     @ObservationIgnored private(set) var bubbleEnabled = UserDefaults.standard.object(forKey: "clawdio.bubble") as? Bool ?? true
     private(set) var thread: [ChatMessage] = []
+    /// Which session `thread` is of, once read.
+    private(set) var threadID: String?
     private(set) var soundEnabled: Bool
 
     /// Debug : force l'état affiché dans le notch (captures `--snapshot`).
@@ -277,6 +279,11 @@ final class SessionStore {
         let shown = fresh.map { session -> AgentSession in
             guard session.state == .waitingReply else { return session }
             waiting.insert(session.id)
+            // The answer to a prompt sent after the last one was seen: a new reply, though it was never seen at work.
+            if let known = replySince[session.id], let start = session.turnStart, start > known {
+                replySince[session.id] = nil
+                seenReplies.remove(session.id)
+            }
             // A session that just transitioned out of working/needsApproval starts its reply clock now,
             // so transcript/WAL lag doesn't immediately hide the "All done!" transition.
             let defaultSince = (hasScanned && previouslyBusy.contains(session.id))
@@ -522,6 +529,8 @@ final class SessionStore {
 
 #if DEBUG
     /// Forces a speech bubble for the `--snapshot` captures. Debug uniquement.
+    /// Self-tests make no sound.
+    @ObservationIgnored var muted = false
     func setDemoAnnouncement(_ announcement: Announcement?) { self.announcement = announcement }
 
     /// Données d'exemple pour les captures du README (voir `DemoData`). Debug uniquement.
@@ -574,6 +583,11 @@ final class SessionStore {
         // Several agents, or cloud sessions beside the local ones: one list, most recently active first (each scanner's
         // own order).
         if agents.count > 1 || found.contains(where: { $0.id.hasPrefix("cloud-") }) { found.sort { $0.lastActivity > $1.lastActivity } }
+        take(found)
+    }
+
+    /// What a poll found, put on show: seen replies, sounds and bubbles, timers. (On its own for the self-tests.)
+    func take(_ found: [AgentSession]) {
         let previouslyBusy = Set(sessions.filter { $0.state == .working || $0.state == .needsApproval }.map(\.id))
         let fresh = applySeenReplies(found, previouslyBusy: previouslyBusy)
         notifyOnTransitions(to: fresh)
@@ -683,6 +697,7 @@ final class SessionStore {
     }
 
     func loadThread(sessionID: String) async {
+        if threadID != sessionID { (thread, threadID) = ([], nil) } // not the last one's messages under this one's title
         guard let session = sessions.first(where: { $0.id == sessionID }) else { return }
         // Antigravity's steps are not read for their text: no thread.
         let messages = switch session.source {
@@ -690,7 +705,9 @@ final class SessionStore {
         case .codex: await codexScanner.thread(for: session.url)
         case .antigravity: [ChatMessage]()
         }
+        guard !Task.isCancelled else { return }
         if messages != thread { thread = messages }
+        if threadID != sessionID { threadID = sessionID }
     }
 
     // MARK: Sons
@@ -733,7 +750,9 @@ final class SessionStore {
                     speech = (Announcement(kind: .start, line: "", detail: about(session, asked)), 5)
                 }
                 nextChatter = Date.now.addingTimeInterval(.random(in: 35...55))
-            case (.working, .waitingReply):
+            // (From a request or from idle: the turn ended before it was seen going on again, or began and ended between two
+            // polls. Replies older than 20 seconds are never news: `applySeenReplies`.)
+            case (.working, .waitingReply), (.needsApproval, .waitingReply), (.idle, .waitingReply):
                 onTurnEnded?(session.source)
                 // "Done, but…": its last test run or build failed, an action was refused, or the API cut it short.
                 let trouble = session.verdict.flatMap { $0.trouble == nil ? nil : $0 }
@@ -761,6 +780,9 @@ final class SessionStore {
         // A limit warning stays up over a new turn's hello (that turn is what will use the rest).
         if let speech, !(speech.0.kind == .start && announcement?.kind.isLimit == true) { announce(speech.0, for: speech.1) }
         guard soundEnabled else { return }
+        #if DEBUG
+        if muted { return }
+        #endif
         if let sound, Date.now.timeIntervalSince(lastSound) > 1 {
             lastSound = .now
             sound.play()

@@ -267,6 +267,28 @@ MainActor.assumeIsolated {
         app.run()
     }
 
+    // `Ditto --qa-selftest [part/of]`: the notch, the hover card and the panel in a few hundred situations, read back from
+    // their pictures (nothing shows on the screen; "0/4" does a quarter).
+    if let flag = CommandLine.arguments.firstIndex(of: "--qa-selftest") {
+        let split = (flag + 1 < CommandLine.arguments.count ? CommandLine.arguments[flag + 1] : "0/1").split(separator: "/").compactMap { Int($0) }
+        Task {
+            let (lines, passed) = await QASelftest.run(part: split.first ?? 0, of: max(split.last ?? 1, 1))
+            lines.forEach { print($0) }
+            exit(passed ? 0 : 1)
+        }
+        app.run()
+    }
+
+    // `Ditto --stress-selftest`: half a minute of everything at once in a small window: nothing stuck, no freeze, no leak.
+    if CommandLine.arguments.contains("--stress-selftest") {
+        Task {
+            let (lines, passed) = await StressSelftest.run()
+            lines.forEach { print($0) }
+            exit(passed ? 0 : 1)
+        }
+        app.run()
+    }
+
     // `Ditto --open-task <session id>`: what a click on that task does, for real.
     if let flag = CommandLine.arguments.firstIndex(of: "--open-task"), flag + 1 < CommandLine.arguments.count {
         var files = LiveStatusFiles()

@@ -34,9 +34,13 @@ enum SessionOpener {
         if isCloud(session) { return true }
         switch session.source {
         case .claude: return session.host?.appSession != nil || session.host?.pid.flatMap { owner(of: $0) } != nil
-        case .codex, .antigravity: return session.isRecent
+        case .codex: return session.isRecent
+        case .antigravity: return session.isRecent && hasAntigravity
         }
     }
+
+    /// Looked up once: `canOpen` is asked at every redraw.
+    private static let hasAntigravity = installed(antigravityApp) != nil
 
     static func place(of session: AgentSession) -> Place? {
         if isCloud(session) { return .link(session.url, app: nil) }
