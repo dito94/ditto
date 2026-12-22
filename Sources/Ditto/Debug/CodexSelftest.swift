@@ -701,13 +701,26 @@ import Foundation
         out.check("forecast: Claude's week uses its 7 days", usage.forecast(UsageRow(id: "weekly", title: "", percent: 30, resetsAt: now.addingTimeInterval(3.5 * 86400)), now: now)?.atReset == 60)
         usage.setAgents(all)
         usage.setDemo(UsageSnapshot(rows: [session, weekly, fable], plan: nil, fetchedAt: now))
-        out.check("hover card: Claude's 5h and 7d, then Gemini's; no Fable", AgentLimits.all(usage, lead: .short).map { $0.windows.map(\.label).joined(separator: " ") } == ["5h 7d", "5h 7d"],
-                  "\(AgentLimits.all(usage, lead: .short).map { $0.windows.map(\.label) })")
+        out.check("hover card: Claude's 5h and 7d, then Gemini's; no Fable", AgentLimits.all(usage).map { $0.windows.map(\.label).joined(separator: " ") } == ["5h 7d", "5h 7d"],
+                  "\(AgentLimits.all(usage).map { $0.windows.map(\.label) })")
         out.check("panel: Claude's two limits on one row, Fable only read", usage.quotaPairs.first?.map(\.id) == ["session", "weekly"]
                   && !usage.quotaPairs.joined().contains { $0.id == "fable" } && usage.rows.contains { $0.id == "fable" })
         let alert = LimitAlert(level: .warning, percent: 82, resetsAt: now.addingTimeInterval(7200), pace: PaceForecast(perHour: 20, fullAt: now.addingTimeInterval(3600), atReset: 100, resetsAt: now.addingTimeInterval(7200)))
         out.check("an alert says when it is full and when it resets", alert.detail.contains(" · full ~") && alert.detail.contains(" · resets "), alert.detail)
-        out.check("the pace line too", alert.pace?.sentence { _ in "T" } == "Full ~T at this pace · resets T")
+        out.check("the pace line too", alert.pace?.sentence("Claude 7d") { _ in "T" } == "Claude 7d full ~T · resets T")
+        // The hover card's last lines: never that one limit lasts while another runs out.
+        func window(_ id: String, _ label: String, fullIn: Double?) -> AgentLimits.Window {
+            .init(id: id, label: label, percent: 50, resetsAt: now.addingTimeInterval(9e4),
+                  pace: PaceForecast(perHour: 1, fullAt: fullIn.map { now.addingTimeInterval($0) }, atReset: 64, resetsAt: now.addingTimeInterval(9e4)))
+        }
+        func lines(_ limits: [AgentLimits]) -> [String] { AgentLimits.forecasts(limits).map { $0.pace.sentence($0.name) { _ in "T" } } }
+        let gemini = AgentLimits(agent: .antigravity, windows: [window("g5", "5h", fullIn: 60)])
+        out.check("forecasts: the week runs out, so not that the 5 hours last",
+                  lines([AgentLimits(agent: .claude, windows: [window("session", "5h", fullIn: nil), window("weekly", "7d", fullIn: 3600)])]) == ["7d full ~T · resets T"])
+        out.check("forecasts: soonest first, with the agent's name", lines([AgentLimits(agent: .claude, windows: [window("session", "5h", fullIn: nil), window("weekly", "7d", fullIn: 3600)]), gemini])
+                  == ["Gemini 5h full ~T · resets T", "Claude 7d full ~T · resets T"])
+        out.check("forecasts: none runs out, the 5 hours last", lines([AgentLimits(agent: .claude, windows: [window("session", "5h", fullIn: nil), window("weekly", "7d", fullIn: nil)])])
+                  == ["5h lasts at this pace · ~64% at reset"])
     }
 
     private static func asks(_ out: inout Report) {

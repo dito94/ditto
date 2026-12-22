@@ -34,6 +34,8 @@ actor SessionScanner {
         var prompt: String?
         /// How the turn went, judged only once it has ended (`TurnJudge`).
         var verdict: TurnVerdict?
+        /// The Claude Code that wrote its newest message keeps a status file while it runs (`Entry.keepsStatusFile`).
+        var keepsStatusFile: Bool?
     }
 
     private struct Cached {
@@ -95,10 +97,12 @@ actor SessionScanner {
         let isCompactSummary: Bool?
         /// On the result of a sub-agent's final `StructuredOutput` call (workflow agents): its last entry.
         let toolEndsTurn: Bool?
+        let version: String?
+        let entrypoint: String?
 
         enum CodingKeys: String, CodingKey {
             case type, isSidechain, isMeta, cwd, aiTitle, customTitle, permissionMode, message, timestamp, toolEndsTurn, turnOrigin
-            case isCompactSummary
+            case isCompactSummary, version, entrypoint
         }
 
         init(from decoder: Decoder) throws {
@@ -115,6 +119,15 @@ actor SessionScanner {
             turnOrigin = try? c.decodeIfPresent(String.self, forKey: .turnOrigin)
             isCompactSummary = try? c.decodeIfPresent(Bool.self, forKey: .isCompactSummary)
             toolEndsTurn = try? c.decodeIfPresent(Bool.self, forKey: .toolEndsTurn)
+            version = try? c.decodeIfPresent(String.self, forKey: .version)
+            entrypoint = try? c.decodeIfPresent(String.self, forKey: .entrypoint)
+        }
+
+        /// Written by the terminal's Claude Code or the Claude app's, of a version seen keeping a status file for as long
+        /// as it runs. Others (scripts, editors, older versions): unknown.
+        var keepsStatusFile: Bool {
+            guard let version, entrypoint == "cli" || entrypoint == "claude-desktop" else { return false }
+            return version.compare("2.1.350", options: .numeric) != .orderedAscending
         }
 
         var isConversation: Bool {
@@ -145,13 +158,20 @@ actor SessionScanner {
     private let decoder = JSONDecoder()
     private let roots: [URL]
     /// What each running Claude Code says of its conversation (~/.claude/sessions/<pid>.json).
-    private var statusFiles = LiveStatusFiles()
+    private var statusFiles: LiveStatusFiles
 
-    init() { roots = ClaudePaths.projectRoots }
+    init() {
+        roots = ClaudePaths.projectRoots
+        statusFiles = LiveStatusFiles()
+    }
 
     #if DEBUG
     /// Self-tests: transcripts laid out like <root>/<project>/<session>.jsonl, read from `roots` instead of Claude Code's.
-    init(roots: [URL]) { self.roots = roots }
+    /// `statusFolders`: where Claude Code's status files are looked for (self-tests: their own).
+    init(roots: [URL], statusFolders: [URL] = ClaudePaths.statusFolders) {
+        self.roots = roots
+        statusFiles = LiveStatusFiles(folders: statusFolders)
+    }
 
     /// Self-tests: the permission mode the last scan settled on for conversation `id` (its transcript's name).
     func mode(ofSession id: String) -> String? {
@@ -232,9 +252,16 @@ actor SessionScanner {
             let id = file.url.deletingPathExtension().lastPathComponent
             let exact = statuses[id]
             // The transcript's reading; then Claude Code's own word on it, while its process runs.
-            let guess = Self.state(for: summary, modified: file.modified, activity: file.activity, now: now)
+            var guess = Self.state(for: summary, modified: file.modified, activity: file.activity, now: now)
+            var agents = file.agents
+            // Its Claude Code is gone (closed, stopped, killed) and the transcript ends in the middle of the turn: nothing
+            // is at work there any more, nor waiting for your OK, agents included. (One that has just started gets a
+            // moment to write its status file.)
+            if exact == nil, summary.keepsStatusFile == true, !statusFiles.held.contains(id), now.timeIntervalSince(file.activity) > Self.startGrace {
+                if guess != .waitingReply { guess = .idle }
+                agents = AgentActivity()
+            }
             let own = exact.map { Self.state(guess: guess, exact: $0, turnStart: summary.turnStart) } ?? guess
-            let agents = file.agents
             // The last agent has just finished and the conversation hasn't written since: it is told within seconds
             // (a <task-notification> prompt), and a workflow starts its next phase as fast. Hold on meanwhile, so
             // Clawd doesn't flicker to "done" (and ring) in between.
@@ -323,6 +350,9 @@ actor SessionScanner {
             return guess == .waitingReply ? .waitingReply : .idle
         }
     }
+
+    /// How long a Claude Code may take from a transcript's first line to its status file.
+    private static let startGrace: TimeInterval = 10
 
     // MARK: Sous-agents
 
@@ -517,6 +547,7 @@ actor SessionScanner {
                         summary.turnStart = Self.date(stamp)
                     }
                     guard entry.isConversation else { continue }
+                    if summary.keepsStatusFile == nil { summary.keepsStatusFile = entry.keepsStatusFile }
                     if summary.project == nil, let cwd = entry.cwd, !cwd.isEmpty {
                         summary.project = URL(fileURLWithPath: cwd).lastPathComponent
                     }

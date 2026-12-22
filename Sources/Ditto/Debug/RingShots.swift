@@ -54,11 +54,21 @@ enum RingShots {
                 .frame(width: NotchGeometry.expandedWidth - 2 * ExpandedLayout.horizontalPadding)
                 .environment(\.limitStyle, style)
             }
-            AgentLimitsRow(limits: AgentLimits(agent: .claude, ring: nil, windows: rows.map {
-                .init(id: $0.id, label: $0.id == "session" ? "5h" : "7d", percent: $0.percent, resetsAt: $0.resetsAt, pace: pace($0))
-            }), signedOut: false, now: now)
+            // The hover card's: both run out, only the week does, none does.
+            let cases = [rows, [calm[0], rows[1]], calm]
+            ForEach(cases.indices, id: \.self) { index in
+                let rows = cases[index]
+                let limits = [AgentLimits(agent: .claude, windows: rows.map {
+                    .init(id: $0.id, label: $0.id == "session" ? "5h" : "7d", percent: $0.percent, resetsAt: $0.resetsAt, pace: pace($0))
+                }), AgentLimits(agent: .antigravity, windows: calm.map {
+                    .init(id: "g-" + $0.id, label: $0.id == "session" ? "5h" : "7d", percent: $0.percent / 4, resetsAt: $0.resetsAt, pace: nil)
+                })]
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(limits) { AgentLimitsRow(limits: $0, signedOut: false, now: now) }
+                    ForEach(AgentLimits.forecasts(limits)) { PaceLine(name: $0.name, pace: $0.pace) }
+                }
                 .frame(width: 266)
-            if let forecast = pace(rows[0]) { PaceLine(pace: forecast).frame(width: 266) }
+            }
             Text(LimitAlert(level: .warning, percent: 86, resetsAt: rows[1].resetsAt, pace: pace(rows[1]), name: "Claude 7d").detail)
                 .font(.system(size: 10.5, weight: .medium, design: .rounded)).frame(width: 268, alignment: .leading).lineLimit(2)
         }

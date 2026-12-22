@@ -249,7 +249,7 @@ struct NotchRootView: View {
     private var hoverCard: some View {
         ZStack {
             if showsHoverCard {
-                ActiveSessionsCard(usage: usage, lead: settings.ringLead, sessions: sessions, pace: usage.pace, clock: settings.taskTimer, pomodoro: pomodoro)
+                ActiveSessionsCard(usage: usage, sessions: sessions, clock: settings.taskTimer, pomodoro: pomodoro)
                     .contentShape(Rectangle())
                     .onTapGesture { state.setExpanded(true) } // clear of its tasks: like the pill
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { state.hoverCard = $0 }
@@ -984,11 +984,7 @@ enum Elapsed {
 /// with their resets, and the 5h pace.
 private struct ActiveSessionsCard: View {
     let usage: UsageModel
-    /// The window the notch's rings lead with (Settings).
-    let lead: RingLead
     let sessions: SessionStore
-    /// The 5-hour window's pace (`UsageModel.pace`), as the card's last line; nil = not enough readings yet.
-    var pace: PaceForecast? = nil
     /// Working rows say how long their task has run (the task timer is on, Settings).
     var clock = true
     var pomodoro: PomodoroStore = .shared
@@ -999,7 +995,9 @@ private struct ActiveSessionsCard: View {
 
     var body: some View {
         let list = Array(sessions.active.prefix(4))
-        let limits = AgentLimits.all(usage, lead: lead)
+        let limits = AgentLimits.all(usage)
+        // One task can be opened: the others leave the arrow's room, so that their times line up.
+        let arrows = list.contains(where: SessionOpener.canOpen)
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 7) {
                 if pomodoro.isActive {
@@ -1009,7 +1007,7 @@ private struct ActiveSessionsCard: View {
                     }
                 }
                 ForEach(list) { session in
-                    row(session, now: context.date)
+                    row(session, now: context.date, arrows: arrows)
                         .contentShape(Rectangle())
                         .onTapGesture { open(session) }
                         .help(t(.openHelp))
@@ -1023,7 +1021,7 @@ private struct ActiveSessionsCard: View {
                     if !list.isEmpty { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5) }
                     ForEach(limits) { AgentLimitsRow(limits: $0, signedOut: usage.needsSignIn, now: context.date, revealed: revealed) }
                 }
-                if let pace { PaceLine(pace: pace) }
+                ForEach(AgentLimits.forecasts(limits)) { PaceLine(name: $0.name, pace: $0.pace) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -1037,7 +1035,7 @@ private struct ActiveSessionsCard: View {
         }
     }
 
-    private func row(_ session: AgentSession, now: Date) -> some View {
+    private func row(_ session: AgentSession, now: Date, arrows: Bool) -> some View {
         HStack(spacing: 8) {
             icon(session)
                 .frame(width: 14, height: 14)
@@ -1057,10 +1055,11 @@ private struct ActiveSessionsCard: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(color(session.state))
-            if SessionOpener.canOpen(session) {
+            if arrows {
                 Image(systemName: "arrow.up.forward")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.white.opacity(0.45))
+                    .opacity(SessionOpener.canOpen(session) ? 1 : 0)
             }
         }
     }

@@ -17,6 +17,7 @@ import Foundation
             try await timing(root: base.appending(path: "timing/projects"), &out)
             try await budget(root: base.appending(path: "budget/projects"), &out)
             try await modes(root: base.appending(path: "modes/projects"), &out)
+            try await quit(base: base.appending(path: "quit"), &out)
             storeCheck(&out)
             storeTasks(&out)
         } catch {
@@ -431,6 +432,40 @@ import Foundation
     }
 
     /// The permission mode, searched backwards like the prompt: a mode line caught half-written, a file rewritten shorter.
+    /// A turn cut short because its Claude Code went away (a message taken back, the terminal closed) leaves a transcript
+    /// that reads as at work: it isn't, unless a process still holds the conversation or can't be expected to say so.
+    private static func quit(base: URL, _ out: inout Report) async throws {
+        let root = base.appending(path: "projects"), folder = base.appending(path: "sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let scanner = SessionScanner(roots: [root], statusFolders: [folder])
+        var expected: [(String, String, AgentState)] = []
+        func add(_ name: String, version: String = "2.1.355", entrypoint: String = "claude-desktop", age: TimeInterval = 60, answered: Bool = false,
+                 held: Bool = false, _ want: AgentState) throws {
+            let t = Transcript(root: root)
+            t.version = version
+            t.entrypoint = entrypoint
+            t.human("hello")
+            if answered { t.answer() }
+            try t.flush()
+            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-age)], ofItemAtPath: t.url.path)
+            if held {
+                let pid = ProcessInfo.processInfo.processIdentifier
+                let file = #"{"pid":\#(pid),"sessionId":"\#(t.session)","status":"something new","startedAt":\#(Int(Date.now.timeIntervalSince1970 * 1000))}"#
+                try Data(file.utf8).write(to: folder.appending(path: "\(pid).json"))
+            }
+            expected.append((name, t.session, want))
+        }
+        try add("the app's Claude Code gone in mid-turn: not at work", .idle)
+        try add("the terminal's too", entrypoint: "cli", .idle)
+        try add("gone after its answer: the answer still waits", answered: true, .waitingReply)
+        try add("only just started: at work", age: 2, .working)
+        try add("still running, a status unknown here: at work", held: true, .working)
+        try add("an older version, without status files: at work", version: "2.1.120", .working)
+        try add("a script's Claude Code: at work", entrypoint: "sdk-cli", .working)
+        let found = Dictionary(uniqueKeysWithValues: await scanner.scan(limit: 50).map { ($0.id, $0.state) })
+        for (name, id, want) in expected { out.check("quit: " + name, found[id] == want, "got \(found[id].map { "\($0)" } ?? "nil")") }
+    }
+
     private static func modes(root: URL, _ out: inout Report) async throws {
         let scanner = SessionScanner(roots: [root])
         func mode(_ t: Transcript) async -> String? {
@@ -670,6 +705,8 @@ import Foundation
         private(set) var lastMarkerOffset = 0
         private(set) var lastLine = Data()
         var lastTurn: String?
+        var version = "2.1.120"
+        var entrypoint = "claude-desktop"
 
         init(root: URL) {
             let project = root.appending(path: "-Users-test-Dev-app", directoryHint: .isDirectory)
@@ -690,7 +727,7 @@ import Foundation
         }
         private func uuid() -> String { UUID().uuidString.lowercased() }
         private var common: String {
-            #""userType":"external","entrypoint":"claude-desktop","cwd":"/Users/test/Dev/app","sessionId":"\#(session)","version":"2.1.120","gitBranch":"main""#
+            #""userType":"external","entrypoint":"\#(entrypoint)","cwd":"/Users/test/Dev/app","sessionId":"\#(session)","version":"\#(version)","gitBranch":"main""#
         }
         private var position: String { #"{"promptIndex":\#(promptIndex),"turnIndex":\#(turnIndex)}"# }
 

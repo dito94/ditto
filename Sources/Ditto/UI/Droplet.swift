@@ -100,7 +100,8 @@ struct DropletModifier: ViewModifier, Animatable {
             .opacity(DropletShape.ramp(progress, 0.46...0.86))
             .clipShape(shape)
             .background {
-                shape.fill(.black.opacity(0.88))
+                // Solid, like the notch it falls from: whatever is behind must not show through the text.
+                shape.fill(.black)
                     .overlay { shape.stroke(.white.opacity(0.12 * settled), lineWidth: 0.5) }
                     .shadow(color: .black.opacity(0.35 * settled), radius: 10, y: 4)
             }

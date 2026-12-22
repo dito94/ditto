@@ -262,23 +262,18 @@ struct AgentLimits: Identifiable {
     }
 
     let agent: AgentSource
-    /// The same ring as in the notch.
-    let ring: NotchRing?
     let windows: [Window]
     var id: AgentSource { agent }
 
-    /// Every agent followed that has a reading, Claude first; at most three windows each, what the card has room for.
+    /// Every agent followed that has a reading, Claude first; at most four windows each, what the card has room for.
     @MainActor
-    static func all(_ usage: UsageModel, lead: RingLead) -> [AgentLimits] {
+    static func all(_ usage: UsageModel) -> [AgentLimits] {
         let rows = usage.shownRows + usage.antigravityNotchRows
-        let rings = usage.notchRings(lead: lead)
         return [AgentSource.claude, .codex, .antigravity].compactMap { agent in
-            let windows = rows.filter { AgentSource(ofRow: $0.id) == agent }.prefix(3).map { row in
-                Window(id: row.id, label: label(row, agent: agent), percent: row.percent, resetsAt: row.resetsAt,
-                       // Claude's 5 hours: the card's last line says it (`PaceLine`).
-                       pace: row.id == "session" ? nil : usage.forecast(row))
+            let windows = rows.filter { AgentSource(ofRow: $0.id) == agent }.prefix(4).map { row in
+                Window(id: row.id, label: label(row, agent: agent), percent: row.percent, resetsAt: row.resetsAt, pace: usage.forecast(row))
             }
-            return windows.isEmpty ? nil : AgentLimits(agent: agent, ring: rings.first { $0.agent == agent }, windows: Array(windows))
+            return windows.isEmpty ? nil : AgentLimits(agent: agent, windows: Array(windows))
         }
     }
 
@@ -289,10 +284,30 @@ struct AgentLimits: Identifiable {
         case .antigravity: AntigravityLimits.shortWindowLabel(row.title)
         }
     }
+
+    /// A limit's forecast, for the lines under the limits.
+    struct Forecast: Identifiable {
+        let id: String
+        /// "7d", or "Claude 7d" when several agents are listed.
+        let name: String
+        let pace: PaceForecast
+    }
+
+    /// What the card says under the limits: those that run out before their reset, soonest first (two at most). With none,
+    /// that Claude's 5 hours last. Never that one lasts while another runs out.
+    static func forecasts(_ limits: [AgentLimits]) -> [Forecast] {
+        let all = limits.flatMap { agent in
+            agent.windows.compactMap { window in
+                window.pace.map { Forecast(id: window.id, name: limits.count > 1 ? "\(agent.agent.limitsName) \(window.label)" : window.label, pace: $0) }
+            }
+        }
+        let out = all.filter(\.pace.runsOut).sorted { ($0.pace.fullAt ?? .distantFuture) < ($1.pace.fullAt ?? .distantFuture) }
+        return out.isEmpty ? all.filter { $0.id == "session" } : Array(out.prefix(2))
+    }
 }
 
-/// The hover card's line for an agent: its ring (its logo alone with the bars style), then each window's number over its
-/// reset and, in amber, the time it runs out at this pace when that comes first.
+/// The hover card's lines for an agent: each window's own ring (the logo alone with the bars style) beside its number and
+/// its reset, two to a line, as in the panel.
 struct AgentLimitsRow: View {
     let limits: AgentLimits
     let signedOut: Bool
@@ -303,38 +318,41 @@ struct AgentLimitsRow: View {
     @Environment(\.limitStyle) private var style
 
     var body: some View {
+        VStack(spacing: 7) {
+            ForEach(Array(stride(from: 0, to: limits.windows.count, by: 2)), id: \.self) { start in
+                HStack(spacing: 10) {
+                    cell(limits.windows[start])
+                    if start + 1 < limits.windows.count { cell(limits.windows[start + 1]) } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ window: AgentLimits.Window) -> some View {
         let alert = limits.agent == .claude && signedOut
-        HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             if style == .rings {
-                UsageRing(agent: limits.agent, percent: limits.ring?.main.percent.map { revealed ? $0 : 0 },
-                          inner: limits.ring?.inner.map { .init(percent: $0.percent.map { revealed ? $0 : 0 }) }, alert: alert, diameter: 28)
+                UsageRing(agent: limits.agent, percent: revealed ? window.percent : 0, projected: revealed ? window.pace?.atReset : nil,
+                          alert: alert, diameter: 28)
             } else {
                 AgentGlyph(agent: limits.agent)
                     .fill(alert ? Color.orange : limits.agent.logoTint, style: FillStyle(eoFill: true))
                     .frame(width: 14, height: 14)
             }
-            // (One running out has a line more: the others keep their place at the top.)
-            HStack(alignment: .top, spacing: 10) { ForEach(limits.windows) { window in
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(window.label).foregroundStyle(.white.opacity(0.5))
-                        Text("\(Int(window.percent.rounded()))%").foregroundStyle(UsageLevel(percent: window.percent).color)
-                    }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    reset(window)
-                        .font(.system(size: 9.5))
-                    if let full = window.pace?.fullAt {
-                        Text("full ~\(t.moment(full, now: now))")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(UsageLevel.warning.color)
-                    }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(window.label).foregroundStyle(.white.opacity(0.5))
+                    Text("\(Int(window.percent.rounded()))%").foregroundStyle(UsageLevel(percent: window.percent).color)
                 }
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } }
+                .font(.system(size: 11.5, weight: .semibold))
+                reset(window)
+                    .font(.system(size: 9.5))
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func reset(_ window: AgentLimits.Window) -> Text {

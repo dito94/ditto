@@ -41,10 +41,10 @@ struct PaceForecast: Equatable {
 
     var runsOut: Bool { fullAt != nil }
 
-    /// "Full ~15:40 at this pace · resets 17:00", or "At this pace it lasts · ~64% by 17:00" (hover card).
-    func sentence(_ time: (Date) -> String) -> String {
-        if let fullAt { return "Full ~\(time(fullAt)) at this pace · resets \(time(resetsAt))" }
-        return "At this pace it lasts · ~\(Int(atReset))% by \(time(resetsAt))"
+    /// "Claude 7d full ~Thu 11 AM · resets Sun 2 PM", or "Claude 5h lasts at this pace · ~64% at reset" (hover card).
+    func sentence(_ name: String, _ time: (Date) -> String) -> String {
+        if let fullAt { return "\(name) full ~\(time(fullAt)) · resets \(time(resetsAt))" }
+        return "\(name) lasts at this pace · ~\(Int(atReset))% at reset"
     }
 
     /// The panel's tooltips: "full ~15:40 at this pace" / "lasts at this pace".

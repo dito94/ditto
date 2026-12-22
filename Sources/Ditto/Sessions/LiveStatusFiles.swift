@@ -40,7 +40,13 @@ struct LiveStatusFiles {
         let hostSessionId: String?
     }
 
-    private let folders = ClaudePaths.statusFolders
+    private let folders: [URL]
+    /// Conversations a running Claude Code holds, as of the last `read()`, whatever status it gives (one not known here
+    /// has no record).
+    private(set) var held: Set<String> = []
+
+    init(folders: [URL] = ClaudePaths.statusFolders) { self.folders = folders }
+
     private let decoder = JSONDecoder()
     /// Each file as last decoded, with its mtime and size: a poll only reads the ones that changed (a status change,
     /// a rename), a few hundred bytes each.
@@ -53,6 +59,7 @@ struct LiveStatusFiles {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
         var listed: Set<URL> = []
         var records: [String: Record] = [:]
+        held = []
         for folder in folders {
             // Older Claude Code versions have no such folder: a single failed listing.
             guard let items = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) else { continue }
@@ -70,8 +77,9 @@ struct LiveStatusFiles {
                     decoded[url] = (modified, size, file)
                 }
                 guard let file = decoded[url]?.file, file.pid == pid, let id = file.sessionId,
-                      let status = file.status.flatMap({ $0 == "shell" ? .idle : LiveStatus(rawValue: $0) }),
                       file.spare != true, file.parkedJobId == nil, Self.isRunning(file) else { continue }
+                held.insert(id)
+                guard let status = file.status.flatMap({ $0 == "shell" ? .idle : LiveStatus(rawValue: $0) }) else { continue }
                 let record = Record(status: status, waitingFor: status == .waiting ? file.waitingFor : nil,
                                     since: file.statusUpdatedAt.map { Date(timeIntervalSince1970: $0 / 1000) },
                                     host: SessionHost(pid: pid, appSession: file.entrypoint == "claude-desktop" ? file.hostSessionId : nil))
