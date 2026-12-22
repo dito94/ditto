@@ -10,7 +10,7 @@ enum UsageError: LocalizedError {
     case network(String)
     case badResponse
 
-    /// Message dans la langue choisie.
+    /// The message shown for it.
     func message(_ t: Strings) -> String {
         switch self {
         case .noCredentials: t(.errNoCredentials)
@@ -25,7 +25,7 @@ enum UsageError: LocalizedError {
     }
 
     /// Anglais par défaut (journaux / `LocalizedError`) ; l'UI utilise `message(_:)`.
-    var errorDescription: String? { message(Strings(.en)) }
+    var errorDescription: String? { message(Strings()) }
 
     /// Délai avant la prochaine tentative après cette erreur.
     var retryDelay: Duration {

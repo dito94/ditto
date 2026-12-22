@@ -185,6 +185,7 @@ enum AntigravitySelftest {
         // Gemini 4's named models, under every id Antigravity gives them.
         let gemini4: [(ids: [String], name: String, rates: [Double])] = [
             (["gemini-4-hydrogen", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-tiered-high"], "Gemini 4 Hydrogen", [1.5, 7.5, 0.075]),
+            (["gemini-helium", "gemini-4-helium", "gemini-helium-high"], "Gemini 4 Helium", [1.5, 7.5, 0.075]),
             (["gemini-4-neon", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"], "Gemini 4 Neon", [3, 15, 0.15]),
             (["gemini-4-carbon"], "Gemini 4 Carbon", [4, 20, 0.2]),
         ]

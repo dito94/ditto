@@ -6,12 +6,13 @@ import Foundation
 @MainActor
 enum DemoData {
     static func fill(usage: UsageModel, local: LocalUsageStore, sessions: SessionStore, settings: AppSettings) {
-        settings.setLanguage(.en) // les captures publiées sont en anglais, comme le README
         settings.setAvatar(.pokemonDitto)
         settings.setClawdSide(.left)
         let demoAgents = AgentChoice(claude: true, codex: false, antigravity: true)
         settings.setAgents(demoAgents)
         settings.setNotchBar("session,weekly")
+        settings.setLimitStyle(.rings)
+        settings.setRingLead(.short)
         usage.setAgents(demoAgents)
         usage.setDemo(UsageSnapshot(
             rows: [

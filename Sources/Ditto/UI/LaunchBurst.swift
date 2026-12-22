@@ -11,27 +11,36 @@ enum LaunchStyle: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// One of the notch's limit bars, where it is laid out (`LaunchBarAnchors`): the burst fills it in its own spot.
+/// One of the notch's limit bars or rings, where it is laid out (`LaunchBarAnchors`): the burst fills it in its own spot.
 struct LaunchBar {
-    /// The whole row (label, bar, number: `QuotaBar`), in the notch view's coordinates.
+    /// The whole row (label, bar, number: `QuotaBar`) or the ring alone (`UsageRing`), in the notch view's coordinates.
     var frame: CGRect
     var label: String
     /// Used, 0…100; nil when unknown ("–").
     var percent: Double?
-    var codex: Bool
+    var agent: AgentSource
+    /// A ring round the agent's logo rather than a bar (Settings → Limits).
+    var ring = false
+    /// The ring's inner one.
+    var inner: UsageRing.Inner?
 
     /// The bar itself inside the row: 16 × 4 pt after the 25 pt label column and 3 pt (`QuotaBar`).
     var track: CGRect { CGRect(x: frame.minX + 28, y: frame.midY - 2, width: 16, height: 4) }
 
     /// Where its fill ends at `fill` (0…1 of its number): the grains land there.
     func tip(_ fill: Double) -> CGPoint {
+        if ring {
+            let radius = (frame.width - UsageRing.Metrics(diameter: frame.width, hasInner: inner != nil).stroke) / 2
+            let angle = 2 * .pi * UsageRing.sweep((percent ?? 0) * fill) - .pi / 2
+            return CGPoint(x: frame.midX + radius * CGFloat(cos(angle)), y: frame.midY + radius * CGFloat(sin(angle)))
+        }
         let value = min(max((percent ?? 0) / 100, 0), 1) * fill
         return CGPoint(x: track.minX + (value <= 0 ? 0 : max(4, 16 * value)), y: track.midY)
     }
 
     /// The grains' colours: the bar's own (its usage level), white, and its agent's.
     var tints: [Color] {
-        [UsageLevel(percent: percent ?? 0).color, .white, codex ? CodexLimits.tint : ClawdFigure.coralLight]
+        [UsageLevel(percent: percent ?? 0).color, .white, agent.tint]
     }
 }
 
@@ -41,7 +50,9 @@ struct LaunchBarAnchors: PreferenceKey {
         let bounds: Anchor<CGRect>
         let label: String
         let percent: Double?
-        let codex: Bool
+        let agent: AgentSource
+        var ring = false
+        var inner: UsageRing.Inner?
     }
     static let defaultValue: [Entry] = []
     static func reduce(value: inout [Entry], nextValue: () -> [Entry]) { value += nextValue() }
@@ -320,7 +331,8 @@ struct LaunchBurst: View {
             let pulse = (t - 5.36 - 0.1 * Double(index)) / 0.6
             if pulse > 0, pulse < 1 {
                 let grow = 7 * pulse
-                let glow = Path(roundedRect: bar.track.insetBy(dx: -grow, dy: -grow), cornerRadius: 2 + grow)
+                let glow = bar.ring ? Path(ellipseIn: bar.frame.insetBy(dx: -grow, dy: -grow))
+                    : Path(roundedRect: bar.track.insetBy(dx: -grow, dy: -grow), cornerRadius: 2 + grow)
                 canvas.stroke(glow, with: .color(color.opacity(0.6 * (1 - pulse))), lineWidth: 1.5)
             }
         }

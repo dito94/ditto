@@ -80,7 +80,7 @@ final class AWDLGuard {
         installing = true
         installFailed = false
         let controlPath = Self.controlURL.path
-        let prompt = Strings(UserDefaults.standard.string(forKey: "clawdio.language").flatMap(AppLanguage.init(rawValue:)) ?? .system)(.awdlPrompt)
+        let prompt = Strings()(.awdlPrompt)
         Task {
             // The helper's directory watch needs the folder before it starts.
             try? FileManager.default.createDirectory(at: Self.controlURL.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -64,7 +64,6 @@ enum PopupStyle: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class AppSettings {
     private(set) var timeFont: TimeFont
-    private(set) var language: AppLanguage
     private(set) var popupStyle: PopupStyle
     private(set) var hoverStyle: HoverStyle
     private(set) var clawdSide: ClawdSide
@@ -84,13 +83,16 @@ final class AppSettings {
     /// The limit the notch's bar shows (Settings → Notch bar): "session" (Claude's 5 hours) or a Codex row id
     /// (`CodexLimits`). With both agents followed, the other one's bar goes under it.
     private(set) var notchBar: String
+    /// How the limits are drawn: rings round each agent's logo, or bars (`LimitStyle`).
+    private(set) var limitStyle: LimitStyle
+    /// Rings: the window of the outer one (`RingLead`).
+    private(set) var ringLead: RingLead
     /// Told when `agents` changes (`NotchController` passes it on to the sessions and the limits).
     @ObservationIgnored var onAgentsChange: ((AgentChoice) -> Void)?
 
     init() {
         let stored = UserDefaults.standard.string(forKey: "clawdio.timeFont")
         timeFont = stored.flatMap(TimeFont.init(rawValue:)) ?? .system
-        language = UserDefaults.standard.string(forKey: "clawdio.language").flatMap(AppLanguage.init(rawValue:)) ?? .system
         popupStyle = UserDefaults.standard.string(forKey: "clawdio.popupStyle").flatMap(PopupStyle.init(rawValue:)) ?? .glass
         hoverStyle = UserDefaults.standard.string(forKey: "clawdio.hoverStyle").flatMap(HoverStyle.init(rawValue:)) ?? .off
         clawdSide = UserDefaults.standard.string(forKey: "clawdio.clawdSide").flatMap(ClawdSide.init(rawValue:)) ?? .left
@@ -101,7 +103,9 @@ final class AppSettings {
         launchAtLogin = SMAppService.mainApp.status == .enabled
         agents = UserDefaults.standard.string(forKey: "clawdio.agents").flatMap(AgentChoice.init(rawValue:)) ?? .installed
         notchBar = UserDefaults.standard.string(forKey: "clawdio.notchBar") ?? "session"
-        Fmt.locale = language.locale
+        limitStyle = UserDefaults.standard.string(forKey: "clawdio.limitStyle").flatMap(LimitStyle.init(rawValue:)) ?? .rings
+        ringLead = UserDefaults.standard.string(forKey: "clawdio.ringLead").flatMap(RingLead.init(rawValue:)) ?? .short
+        UserDefaults.standard.removeObject(forKey: "clawdio.language") // the language choice, until 2026-12-22
     }
 
     func setAgents(_ choice: AgentChoice) {
@@ -113,6 +117,16 @@ final class AppSettings {
     func setNotchBar(_ id: String) {
         notchBar = id
         UserDefaults.standard.set(id, forKey: "clawdio.notchBar")
+    }
+
+    func setLimitStyle(_ style: LimitStyle) {
+        limitStyle = style
+        UserDefaults.standard.set(style.rawValue, forKey: "clawdio.limitStyle")
+    }
+
+    func setRingLead(_ lead: RingLead) {
+        ringLead = lead
+        UserDefaults.standard.set(lead.rawValue, forKey: "clawdio.ringLead")
     }
 
     func setHaloEnabled(_ enabled: Bool) {
@@ -146,15 +160,8 @@ final class AppSettings {
         UserDefaults.standard.set(style.rawValue, forKey: "clawdio.popupStyle")
     }
 
-    /// Chaînes de l'interface dans la langue choisie. Lue dans `body` : SwiftUI redessine au changement.
-    var t: Strings { Strings(language) }
-
-    func setLanguage(_ newValue: AppLanguage) {
-        // `Fmt.locale` d'abord : les vues qui se redessinent formatent déjà avec la nouvelle langue.
-        Fmt.locale = newValue.locale
-        language = newValue
-        UserDefaults.standard.set(newValue.rawValue, forKey: "clawdio.language")
-    }
+    /// The interface's words.
+    let t = Strings()
 
     func setTimeFont(_ font: TimeFont) {
         timeFont = font
@@ -171,7 +178,7 @@ final class AppSettings {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             launchError = nil
         } catch {
-            launchError = Strings(language)(.launchError)
+            launchError = t(.launchError)
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }

@@ -25,7 +25,7 @@ struct Announcement: Equatable, Identifiable {
     /// done / needs you come from state changes; start and working are the mascot chatting (`MascotVoice`).
     /// `doneBut`: a turn that ended badly (`TurnVerdict.trouble`): its last command failed, an action was refused…
     /// `reminder`: a request still unanswered after a few minutes (`ApprovalReminders`).
-    /// `limit`: the 5-hour window crossing 80 % / 95 % (`UsageModel.onLimitAlert`).
+    /// `limit`: a limit crossing 80 % / 95 % (`UsageModel.onLimitAlert`).
     /// `meltdown` / `sulk`: ten clicks on the mascot, then clicks while it sulks (`Poke.Reaction`).
     /// `pomodoro`: Pomodoro's phase transition announcements (`PomodoroStore.announce`).
     enum Kind: Equatable {
@@ -40,6 +40,8 @@ struct Announcement: Equatable, Identifiable {
     let line: String
     /// Which conversation it is about (its title), when known.
     let detail: String
+    /// `limit`: about Claude's 5-hour window, which some of the mascots' lines name.
+    var fiveHour = true
 
     /// Asks for your approval (the orange bubble): a new request, or a reminder about one.
     var isRequest: Bool { kind == .needsYou || kind == .reminder }
@@ -466,16 +468,18 @@ final class SessionStore {
 
     // MARK: Limit alerts
 
+    /// A turn ended: what it used is in its agent's limits now (`UsageModel.refreshAfterTurn`).
+    @ObservationIgnored var onTurnEnded: ((AgentSource) -> Void)?
     /// A limit alert held back while a request for your approval (or a reminder of one) is on show, or before the
     /// first scan.
     @ObservationIgnored private var pendingLimit: LimitAlert?
 
-    /// The 5-hour window crossed 80 % or 95 % (`UsageModel.onLimitAlert`): the mascot says so in its bubble, with a
+    /// A limit crossed 80 % or 95 % (`UsageModel.onLimitAlert`): the mascot says so in its bubble, with a
     /// sound. Never over a request for your approval: it waits for that bubble to go (`poll`).
     func announceLimit(_ alert: LimitAlert) {
         guard hasScanned, announcement?.isRequest != true else { pendingLimit = alert; return }
         pendingLimit = nil
-        announce(Announcement(kind: .limit(alert.level), line: alert.line, detail: alert.detail), for: alert.level == .critical ? 16 : 12)
+        announce(Announcement(kind: .limit(alert.level), line: alert.line, detail: alert.detail, fiveHour: alert.isFiveHour), for: alert.level == .critical ? 16 : 12)
         guard soundEnabled, Date.now.timeIntervalSince(lastSound) > 1 else { return }
         lastSound = .now
         AgentSound.limit(alert.level).play()
@@ -525,6 +529,13 @@ final class SessionStore {
         self.sessions = sessions
         self.thread = thread
         hasScanned = true
+    }
+
+    /// The transition from the sessions on show to `fresh`, silently, for the self-tests. Debug uniquement.
+    func testTransition(to fresh: [AgentSession]) {
+        soundEnabled = false
+        notifyOnTransitions(to: fresh)
+        sessions = fresh
     }
 #endif
 
@@ -721,6 +732,7 @@ final class SessionStore {
                 }
                 nextChatter = Date.now.addingTimeInterval(.random(in: 35...55))
             case (.working, .waitingReply):
+                onTurnEnded?(session.source)
                 // "Done, but…": its last test run or build failed, an action was refused, or the API cut it short.
                 let trouble = session.verdict.flatMap { $0.trouble == nil ? nil : $0 }
                 sound = sound ?? (trouble == nil ? .reply : .trouble)

@@ -126,7 +126,8 @@ struct SettingsPage: View {
             }
 
             agentsRow
-            notchBarRow
+            limitStyleRow
+            if settings.limitStyle == .rings { ringLeadRow } else { notchBarRow }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(t(.fontTitle))
@@ -159,9 +160,14 @@ struct SettingsPage: View {
             toggleRow(t(.timerToggle), isOn: settings.taskTimer) {
                 settings.setTaskTimer($0)
             }
+            if settings.taskTimer, settings.limitStyle == .rings, usage.notchRings(lead: settings.ringLead).count > 1 {
+                Text(t(.timerOnHover))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .padding(.top, -8)
+            }
             launchRow
             sideRow
-            languageRow
             styleRow
             hoverRow
             if let error = settings.launchError {
@@ -489,6 +495,47 @@ struct SettingsPage: View {
     }
 
     /// Which limits the notch's bars show: one or two of Claude's 5 hours and 7 days, Codex's windows, and Gemini's windows.
+    private var limitStyleRow: some View {
+        HStack {
+            Text(t(.limitsTitle)).font(.system(size: 12))
+            Spacer()
+            HStack(spacing: 4) {
+                ForEach(LimitStyle.allCases) { style in
+                    chip(style == .rings ? t(.limitsRings) : t(.limitsBars), selected: settings.limitStyle == style) {
+                        settings.setLimitStyle(style)
+                    }
+                }
+            }
+        }
+        .frame(height: 24)
+    }
+
+    /// Rings: which window the number and the outer ring show, 5 hours or the week; the other is the thin ring inside.
+    /// Every agent followed has its ring, so there is no bar to choose.
+    private var ringLeadRow: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack {
+                Text(t(.ringLeadTitle)).font(.system(size: 12))
+                Spacer()
+                HStack(spacing: 4) {
+                    ForEach(RingLead.allCases) { lead in
+                        chip(lead == .short ? "5h" : t(.quotaWeekly), selected: settings.ringLead == lead) {
+                            settings.setRingLead(lead)
+                        }
+                    }
+                }
+            }
+            .frame(height: 24)
+            if settings.agents.codex, usage.codexRows.isEmpty { codexNoReading }
+        }
+    }
+
+    private var codexNoReading: some View {
+        Text(t(.codexNoReading))
+            .font(.system(size: 10))
+            .foregroundStyle(.white.opacity(0.45))
+    }
+
     private var notchBarRow: some View {
         let codex = usage.codexRows
         let ag = usage.antigravityNotchRows
@@ -530,11 +577,7 @@ struct SettingsPage: View {
                     }
                 }
             }
-            if settings.agents.codex, codex.isEmpty {
-                Text(t(.codexNoReading))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.45))
-            }
+            if settings.agents.codex, codex.isEmpty { codexNoReading }
         }
     }
 
@@ -565,30 +608,6 @@ struct SettingsPage: View {
             .overlay(Capsule().stroke(.white.opacity(selected ? 0.45 : 0), lineWidth: 1))
             .contentShape(Capsule())
             .onTapGesture { withAnimation(.snappy(duration: 0.25)) { action() } }
-    }
-
-    /// Sélecteur de langue : pastilles Auto / FR / EN / ES / DE (le nom complet est en info-bulle).
-    private var languageRow: some View {
-        HStack {
-            Text(t(.language)).font(.system(size: 12))
-            Spacer()
-            HStack(spacing: 4) {
-                ForEach(AppLanguage.allCases) { option in
-                    let selected = settings.language == option
-                    Text(option == .system ? t(.languageAuto) : option.shortCode)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(selected ? 1 : 0.5))
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                        .background(.white.opacity(selected ? 0.18 : 0.06), in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(selected ? 0.45 : 0), lineWidth: 1))
-                        .contentShape(Capsule())
-                        .help(option.nativeName)
-                        .onTapGesture { withAnimation(.snappy(duration: 0.25)) { settings.setLanguage(option) } }
-                }
-            }
-        }
-        .frame(height: 24)
     }
 
     /// Which side of the notch Clawd sits on; the limits take the other. "Right" is the original layout.

@@ -576,38 +576,54 @@ struct PomodoroPage: View {
 struct PomodoroWingRow: View {
     let store: PomodoroStore
     let font: TimeFont
+    /// Beside a usage ring (`RingWing`): the rounds over the countdown, in a narrow column.
+    var stacked = false
 
     var body: some View {
         let tint = PomodoroColors.tint(for: store.phase, isPaused: store.isPaused)
-        HStack(spacing: 3) {
-            Group {
-                if store.totalRounds <= 5 {
-                    HStack(spacing: 2) {
-                        ForEach(0..<store.totalRounds, id: \.self) { index in
-                            wingDot(index: index, tint: tint)
-                        }
-                    }
-                } else {
-                    HStack(spacing: 2) {
-                        TomatoIcon(color: tint.opacity(0.9))
-                            .frame(width: 8, height: 8)
-                        Text("\(store.currentRound)/\(store.totalRounds)")
-                            .font(.system(size: 8, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(tint.opacity(0.85))
-                    }
+        Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 3) {
+                    rounds(tint)
+                    clock(tint)
+                }
+                .frame(width: 37, alignment: .leading)
+            } else {
+                HStack(spacing: 3) {
+                    rounds(tint).frame(width: 25, alignment: .leading)
+                    clock(tint).frame(width: 42, alignment: .trailing)
                 }
             }
-            .frame(width: 25, alignment: .leading)
-
-            Text(PomodoroFormat.clock(store.remainingSeconds()))
-                .foregroundStyle(store.phase == .focus && !store.isPaused ? .white.opacity(0.92) : tint)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .frame(width: 42, alignment: .trailing)
         }
-        .font(font.font(size: font == .minecraft ? 9 : 10))
+        .font(font.font(size: font == .minecraft ? 9 : stacked ? 11 : 10))
         .lineLimit(1)
         .fixedSize()
+    }
+
+    private func clock(_ tint: Color) -> some View {
+        Text(PomodoroFormat.clock(store.remainingSeconds()))
+            .foregroundStyle(store.phase == .focus && !store.isPaused ? .white.opacity(0.92) : tint)
+            .monospacedDigit()
+            .contentTransition(.numericText())
+    }
+
+    @ViewBuilder
+    private func rounds(_ tint: Color) -> some View {
+        if store.totalRounds <= 5 {
+            HStack(spacing: 2) {
+                ForEach(0..<store.totalRounds, id: \.self) { index in
+                    wingDot(index: index, tint: tint)
+                }
+            }
+        } else {
+            HStack(spacing: 2) {
+                TomatoIcon(color: tint.opacity(0.9))
+                    .frame(width: 8, height: 8)
+                Text("\(store.currentRound)/\(store.totalRounds)")
+                    .font(.system(size: 8, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(tint.opacity(0.85))
+            }
+        }
     }
 
     @ViewBuilder

@@ -44,7 +44,9 @@ final class NotchController {
             self?.local.agents = choice
         }
         sessions.onCodexLimits = { [weak self] readings in self?.usage.noteCodex(readings) }
-        // The 5-hour window crossed 80 % / 95 %: the mascot's bubble says so.
+        // A task just ended: its agent's limits are read again, rather than at the next round.
+        sessions.onTurnEnded = { [weak self] agent in self?.usage.refreshAfterTurn(agent) }
+        // A limit crossed 80 % / 95 %: the mascot's bubble says so.
         usage.onLimitAlert = { [weak self] alert in self?.sessions.announceLimit(alert) }
         // Pomodoro's phase transitions are said in the same bubble.
         PomodoroStore.shared.announce = { [weak self] line, detail in self?.sessions.announcePomodoro(line, detail: detail) }

@@ -134,14 +134,17 @@ enum Pricing {
             }
         case "gemini":
             let tier = words.contains("flash") ? (words.contains("lite") ? "Flash-Lite" : "Flash") : words.contains("pro") ? "Pro" : variant.capitalized
-            let name = "Gemini \(version) \(tier)"
+            // Helium's id has no number ("gemini-helium"), though it is one of the Gemini 4 models.
+            let version = tier == "Helium" ? "4" : version
+            let name = ["Gemini", version, tier].filter { !$0.isEmpty }.joined(separator: " ")
             // Gemini 4 goes by names instead, at one price whatever the thinking level ("-high", "-xhigh", "-tiered-high");
-            // cached input at a twentieth (aistudio.google.com/docs/pricing, 2026-12-21).
+            // cached input at a twentieth (aistudio.google.com/docs/pricing, 2026-12-22, which also says that from
+            // 2027-01-12 writing to the cache costs 1.25× the input price).
             if version.hasPrefix("4") {
                 switch tier {
                 case "Carbon": return info("gemini", name, 4, 20, cached: 0.2)
                 case "Neon": return info("gemini", name, 3, 15, cached: 0.15)
-                case "Hydrogen": return info("gemini", name, 1.5, 7.5, cached: 0.075)
+                case "Hydrogen", "Helium": return info("gemini", name, 1.5, 7.5, cached: 0.075)
                 default: return info("gemini", name, 2, 12, priced: false)
                 }
             }

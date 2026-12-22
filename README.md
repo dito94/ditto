@@ -13,7 +13,7 @@
 
 | AI Limits | Pomodoro | Extra Brightness | Ping Limiting |
 | :--- | :--- | :--- | :--- |
-| Live **Claude**, **Gemini** (Antigravity), and **Codex** `% used` bars, 30-day cost charts, and session status in the notch. | Promethee-style focus & break timer with presets, segmented round bar, and live notch countdown. | Boosts Apple XDR displays up to **2×** brightness (capped at ~1,000 nits sustained) with one click. | Disables `awdl0` (AirDrop/AirPlay radio) while toggle is on to eliminate Wi-Fi ping spikes in games. |
+| Live **Claude**, **Gemini** (Antigravity), and **Codex** `% used` rings around each logo (or bars), 30-day cost charts, and session status in the notch. | Promethee-style focus & break timer with presets, segmented round bar, and live notch countdown. | Boosts Apple XDR displays up to **2×** brightness (capped at ~1,000 nits sustained) with one click. | Disables `awdl0` (AirDrop/AirPlay radio) while toggle is on to eliminate Wi-Fi ping spikes in games. |
 
 ---
 
@@ -24,7 +24,7 @@
     <td align="center" width="50%">
       <strong>AI Limits &amp; Live Agents</strong><br><br>
       <img src="docs/screenshot.png" width="420" alt="Ditto AI limits and live agent status in the notch"><br>
-      <sub>2-column <b>Claude 5h/7d</b> &amp; <b>Gemini 5h/7d</b> bars (<code>% used</code>), 5h pace forecast, 30-day chart, and animated notch mascot.</sub>
+      <sub><b>Claude 5h/7d</b> &amp; <b>Gemini 5h/7d</b> usage rings (<code>% used</code>), resets on hover, pace forecasts, 80&nbsp;%/95&nbsp;% alerts, 30-day chart, and animated notch mascot.</sub>
     </td>
     <td align="center" width="50%">
       <strong>Promethee-Style Pomodoro Timer</strong><br><br>

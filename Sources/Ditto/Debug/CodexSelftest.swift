@@ -22,6 +22,7 @@ import Foundation
             try await appServer(base: base.appending(path: "app-server"), &out)
             rows(&out)
             notchBars(&out)
+            notchRings(&out)
             asks(&out)
         } catch {
             out.check("writing the rollouts", false, "\(error)")
@@ -558,7 +559,7 @@ import Foundation
     // MARK: Rows, bars, lines
 
     private static func rows(_ out: inout Report) {
-        let t = Strings(.en)
+        let t = Strings()
         let now = Date.now
         let reading = CodexLimitReading(limitId: "codex", name: nil, plan: "prolite", windows: [
             .init(usedPercent: 41, minutes: 10080, resetsAt: now.addingTimeInterval(86400)),
@@ -569,7 +570,14 @@ import Foundation
         out.check("rows: a window reset since the reading shows 0 %, no reset time", rows.first?.percent == 0 && rows.first?.resetsAt == nil)
         out.check("rows: titles", rows.map { CodexLimits.title(of: $0, t: t) } == ["Codex · 5 h", "Codex · Weekly"],
                   rows.map { CodexLimits.title(of: $0, t: t) }.joined(separator: ", "))
-        out.check("rows: German titles", rows.map { CodexLimits.title(of: $0, t: Strings(.de)) } == ["Codex · 5 Std", "Codex · Woche"])
+        out.check("every key has its words", L10n.allCases.allSatisfy { Strings.table[$0] != nil }, L10n.allCases.filter { Strings.table[$0] == nil }.map(\.rawValue).joined(separator: ", "))
+        // Days away: the day, and the hour alone when it is a round one (resets come a second early).
+        let calendar = Calendar.current
+        let friday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 15))!
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 9))!
+        let said = [friday.addingTimeInterval(-1), friday.addingTimeInterval(40 * 60), monday.addingTimeInterval(3600)]
+            .map { Strings.moment($0, now: monday).replacingOccurrences(of: "\u{202F}", with: " ") }
+        out.check("a time days away names the day", said == ["Fri 3 PM", "Fri 3:40 PM", "10:00 AM"], said.joined(separator: ", "))
         out.check("rows: notch labels", rows.map { CodexLimits.shortLabel(ofRow: $0.id) } == ["5h", "7d"])
         out.check("rows: plan name", CodexLimits.planName("prolite") == "Pro Lite" && CodexLimits.planName("plus") == "Plus")
         // A 30-day window (as Codex reports for the Go plan): "Monthly", "30d" in the notch.
@@ -609,7 +617,7 @@ import Foundation
 
         // Two chosen (Settings → Notch bar): those two, in the chips' order, whatever else is followed.
         usage.setDemo(UsageSnapshot(rows: [UsageRow(id: "session", title: "Session", percent: 42, resetsAt: now.addingTimeInterval(3600)),
-                                           UsageRow(id: "weekly", title: "Semaine", percent: 13, resetsAt: now.addingTimeInterval(86400))],
+                                           UsageRow(id: "weekly", title: "Weekly", percent: 13, resetsAt: now.addingTimeInterval(86400))],
                                     plan: nil, fetchedAt: now))
         usage.setDemoCodex([CodexLimitReading(limitId: "codex", name: nil, plan: "plus", windows: [
             .init(usedPercent: 20, minutes: 300, resetsAt: now.addingTimeInterval(3600))], readAt: now)])
@@ -624,6 +632,77 @@ import Foundation
         usage.setAgents(.codexOnly)
         out.check("bars: Codex only, 5h + 7d chosen → Codex's bar (one usable)", describe(usage.notchBars(choice: "session,weekly")) == "5h 20"
                     && !usage.notchBarsArePair(choice: "session,weekly"))
+    }
+
+    /// The rings (Settings → Limits → Rings): one per agent followed, each with its two windows.
+    private static func notchRings(_ out: inout Report) {
+        let usage = UsageModel()
+        let now = Date.now
+        func describe(_ rings: [NotchRing]) -> String {
+            func window(_ w: NotchRing.Window) -> String { "\(w.label) \(w.percent.map { "\(Int($0))" } ?? "–")" }
+            return rings.map { "\($0.agent.rawValue) \(window($0.main))" + ($0.other.map { " in \(window($0))" } ?? "") }.joined(separator: " / ")
+        }
+        let session = UsageRow(id: "session", title: "Session", percent: 42, resetsAt: now.addingTimeInterval(3600))
+        let weekly = UsageRow(id: "weekly", title: "Weekly", percent: 13, resetsAt: now.addingTimeInterval(86400))
+        let fable = UsageRow(id: "fable", title: "Fable", percent: 77, resetsAt: now.addingTimeInterval(86400))
+        usage.setDemo(UsageSnapshot(rows: [session, weekly, fable], plan: nil, fetchedAt: now))
+        usage.setDemoCodex([
+            CodexLimitReading(limitId: "codex", name: nil, plan: "plus", windows: [
+                .init(usedPercent: 60, minutes: 10080, resetsAt: now.addingTimeInterval(86400)),
+                .init(usedPercent: 20, minutes: 300, resetsAt: now.addingTimeInterval(3600))], readAt: now),
+            CodexLimitReading(limitId: "spark", name: "Spark", plan: nil, windows: [.init(usedPercent: 99, minutes: 300, resetsAt: now.addingTimeInterval(3600))], readAt: now),
+        ])
+        usage.setDemoAntigravity(AntigravityQuotaReading(groups: [.init(id: "gemini", name: "Gemini Models", shortName: "Gemini", description: nil, buckets: [
+            .init(id: "gemini-5h", window: "5h", remainingPercent: 74, resetsAt: now.addingTimeInterval(3600)),
+            .init(id: "gemini-weekly", window: "weekly", remainingPercent: 0, resetsAt: now.addingTimeInterval(86400))])], readAt: now))
+        let all = AgentChoice(claude: true, codex: true, antigravity: true)
+        usage.setAgents(all)
+        out.check("rings: one per agent, 5 h outside, the week inside (no model's own limit)",
+                  describe(usage.notchRings(lead: .short)) == "claude 5h 42 in 7d 13 / codex 5h 20 in 7d 60 / antigravity 5h 26 in 7d 100", describe(usage.notchRings(lead: .short)))
+        out.check("rings: the week first", describe(usage.notchRings(lead: .long)) == "claude 7d 13 in 5h 42 / codex 7d 60 in 5h 20 / antigravity 7d 100 in 5h 26",
+                  describe(usage.notchRings(lead: .long)))
+        out.check("rings: the number is the used-up window's", usage.notchRings(lead: .short).map(\.shown) == [42, 20, 100])
+        usage.setAgents(.codexOnly)
+        out.check("rings: Codex only", describe(usage.notchRings(lead: .short)) == "codex 5h 20 in 7d 60")
+        usage.setDemoCodex([])
+        out.check("rings: no Codex reading yet → an empty ring", describe(usage.notchRings(lead: .short)) == "codex – –")
+        usage.setAgents(.claudeOnly)
+        usage.setDemo(UsageSnapshot(rows: [session], plan: nil, fetchedAt: now))
+        out.check("rings: a plan without a weekly limit → no inner ring", describe(usage.notchRings(lead: .long)) == "claude 5h 42")
+
+        // Drawing: the arc's length, and where the launch animation's dust lands on it.
+        out.check("ring: 0 % and unknown draw nothing, 1 % a dot, 99 % leaves a gap, 100 % closes it",
+                  UsageRing.sweep(nil) == 0 && UsageRing.sweep(0) == 0 && UsageRing.sweep(1) == 0.02 && UsageRing.sweep(50) == 0.5
+                    && UsageRing.sweep(99) == 0.95 && UsageRing.sweep(100) == 1 && UsageRing.sweep(140) == 1)
+        let bar = LaunchBar(frame: CGRect(x: 10, y: 10, width: 20, height: 20), label: "5h", percent: 50, agent: .claude, ring: true)
+        let half = bar.tip(0.5), full = bar.tip(1)
+        out.check("ring: the dust lands on the end of the arc", half.x > 28 && abs(half.y - 20) < 0.01 && full.y > 28 && abs(full.x - 20) < 0.01, "\(half) \(full)")
+
+        // A turn that ends has its own agent's limits read again; a request, or a new turn, doesn't.
+        let store = SessionStore()
+        var ended: [AgentSource] = []
+        store.onTurnEnded = { ended.append($0) }
+        func thread(_ id: String, _ source: AgentSource, _ state: AgentState) -> AgentSession {
+            var session = AgentSession(id: id, url: URL(fileURLWithPath: "/tmp/\(id).jsonl"), title: id, project: "demo", lastActivity: now,
+                                       state: state, pendingTool: nil, snippet: "")
+            session.source = source
+            return session
+        }
+        store.setDemo([thread("a", .claude, .working), thread("b", .codex, .working), thread("c", .antigravity, .idle)], thread: [])
+        store.testTransition(to: [thread("a", .claude, .needsApproval), thread("b", .codex, .waitingReply), thread("c", .antigravity, .working)])
+        store.testTransition(to: [thread("a", .claude, .working), thread("b", .codex, .waitingReply), thread("c", .antigravity, .waitingReply)])
+        out.check("limits read again when a turn ends, for that agent only", ended == [.codex, .antigravity], "\(ended)")
+
+        // Names and forecasts used by the hover card, the panel and the alerts.
+        let codexWeek = UsageRow(id: "codex/codex/10080", title: "", percent: 60, resetsAt: now.addingTimeInterval(4 * 86400))
+        out.check("limits named for the bubble", UsageModel.limitName(weekly) == "Claude 7d" && UsageModel.limitName(fable) == "Fable"
+                  && UsageModel.limitName(codexWeek) == "Codex 7d" && UsageModel.limitName(UsageRow(id: "antigravity/gemini-5h", title: "5h", percent: 1, resetsAt: nil)) == "Gemini 5h")
+        out.check("forecast: Codex's week at 60 % after 3 days runs out", usage.forecast(codexWeek, now: now)?.runsOut == true)
+        out.check("forecast: Claude's week uses its 7 days", usage.forecast(UsageRow(id: "weekly", title: "", percent: 30, resetsAt: now.addingTimeInterval(3.5 * 86400)), now: now)?.atReset == 60)
+        usage.setAgents(all)
+        usage.setDemo(UsageSnapshot(rows: [session, weekly, fable], plan: nil, fetchedAt: now))
+        out.check("hover card: Claude's 5h, 7d and Fable, then Gemini's", AgentLimits.all(usage, lead: .short).map { $0.windows.map(\.label).joined(separator: " ") } == ["5h 7d Fable", "5h 7d"],
+                  "\(AgentLimits.all(usage, lead: .short).map { $0.windows.map(\.label) })")
     }
 
     private static func asks(_ out: inout Report) {

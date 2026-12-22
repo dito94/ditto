@@ -4,8 +4,8 @@ import SwiftUI
 // MARK: - Formatage (respecte la locale : "3,7B", "$9,83")
 
 enum Fmt {
-    /// Locale des nombres ("3,8B" en français, "3.8B" en anglais) : suit la langue choisie dans les réglages.
-    static var locale = Locale.current
+    /// "3.8B", like the words (`Strings`).
+    static let locale = Strings.locale
 
     static func dollars(_ v: Double) -> String {
         "$" + v.formatted(.number.precision(.fractionLength(v >= 100 ? 0 : 2)).locale(locale))
@@ -37,7 +37,7 @@ enum ModelPalette {
     }
 }
 
-/// "à l'instant", "il y a 3 min", "il y a 2 h 05" (dans la langue choisie). Mis à jour toutes les 30 s au plus :
+/// "à l'instant", "il y a 3 min", "il y a 2 h 05". Mis à jour toutes les 30 s au plus :
 /// `Text(date, style: .relative)` se rafraîchit chaque seconde, et chaque rafraîchissement invalide la fenêtre
 /// (verre liquide = recomposition coûteuse).
 struct AgeText: View {
@@ -261,11 +261,12 @@ struct MetricToggle: View {
 }
 
 /// Compact 2-column row for Claude and Codex quota bars, matching `AntigravityGroupRow`'s half-width grid.
-/// A single-item row spans the full width cleanly.
+/// A limit without a partner (Fable's) keeps its half, the same size as the others.
 struct QuotaPairRow: View {
     let pair: [UsageRow]
     let revealed: Bool
-    var pace: PaceForecast? = nil
+    /// Where a limit is heading (`UsageModel.forecast`).
+    var pace: (UsageRow) -> PaceForecast? = { _ in nil }
     var readAt: (String) -> Date? = { _ in nil }
     @Environment(\.t) private var t
 
@@ -274,6 +275,7 @@ struct QuotaPairRow: View {
             ForEach(Array(pair.prefix(2))) { row in
                 quotaCell(row)
             }
+            if pair.count == 1 { Color.clear.frame(maxWidth: .infinity) }
         }
         .frame(height: ExpandedLayout.rowHeight)
     }
@@ -292,13 +294,14 @@ struct QuotaPairRow: View {
             default: return (t.quotaTitle(id: row.id, fallback: row.title), nil)
             }
         }()
-        let rowPace = row.id == "session" ? pace : nil
+        let rowPace = pace(row)
         let readingDate = readAt(row.id)
         let helpTitle = isCodex
             ? CodexLimits.title(of: row, t: t)
             : [label.name, label.windowSuffix].compactMap { $0 }.joined(separator: " ")
 
         return LimitRowItem(
+            agent: isCodex ? .codex : .claude,
             accent: dotColor,
             name: label.name,
             windowSuffix: label.windowSuffix,
@@ -316,7 +319,7 @@ struct QuotaPairRow: View {
         if let resetsAt = row.resetsAt {
             parts.append("resets in \(AntigravityGroupRow.compactRemaining(until: resetsAt, from: .now))")
         }
-        if let pace { parts.append(pace.short(t.time)) }
+        if let pace { parts.append(pace.short { t.moment($0) }) }
         if let readAt { parts.append(AgeText.phrase(from: readAt, to: .now, t: t)) }
         return parts.joined(separator: " · ")
     }
@@ -334,12 +337,14 @@ struct AntigravityGroupRow: View {
         HStack(spacing: 20) {
             ForEach(buckets) { bucket in
                 LimitRowItem(
+                    agent: .antigravity,
                     accent: AntigravityLimits.tint,
                     name: group.shortName,
                     windowSuffix: AntigravityLimits.shortWindowLabel(bucket.window),
                     percent: bucket.usedPercent,
                     resetsAt: bucket.resetsAt,
-                    pace: nil,
+                    pace: PaceForecast.steady(percent: bucket.usedPercent, resetsAt: bucket.resetsAt,
+                                              minutes: AntigravityLimits.shortWindowLabel(bucket.window) == "5h" ? 300 : 7 * 1440),
                     readAt: readAt,
                     revealed: revealed
                 )
@@ -370,6 +375,7 @@ struct AntigravityGroupRow: View {
 
 /// Frameless, minimalistic row for a single model/window limit in the expanded panel.
 private struct LimitRowItem: View {
+    let agent: AgentSource
     let accent: Color
     let name: String
     let windowSuffix: String?
@@ -379,12 +385,51 @@ private struct LimitRowItem: View {
     let readAt: Date?
     let revealed: Bool
     @Environment(\.t) private var t
+    @Environment(\.limitStyle) private var style
 
     var body: some View {
+        if style == .rings { ringRow } else { barRow }
+    }
+
+    /// The agent's logo in its ring (lighter arc: where the window ends up at this pace), the window, its reset under
+    /// it, the number at the end.
+    private var ringRow: some View {
+        let percentInt = Int(percent.rounded())
+        return HStack(spacing: 9) {
+            UsageRing(agent: agent, percent: revealed ? percent : 0, projected: revealed ? pace?.atReset : nil, diameter: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .minimumScaleFactor(0.85)
+                    if let windowSuffix, !windowSuffix.isEmpty {
+                        Text(windowSuffix)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .fixedSize()
+                    }
+                }
+                metaText(percentInt: percentInt, sentence: true)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(percentInt)%")
+                .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(UsageLevel(percent: percent).color)
+                .contentTransition(.numericText())
+                .animation(.smooth(duration: 0.45), value: percentInt)
+                .fixedSize()
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: ExpandedLayout.rowHeight)
+    }
+
+    private var barRow: some View {
         let level = UsageLevel(percent: percent)
         let percentInt = Int(percent.rounded())
 
-        VStack(spacing: 6) {
+        return VStack(spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Circle()
                     .fill(accent)
@@ -436,16 +481,19 @@ private struct LimitRowItem: View {
         .frame(height: ExpandedLayout.rowHeight)
     }
 
+    /// When it runs out at this pace, else when it resets, else how old the reading is. `sentence`: with room for a word
+    /// ("resets 3h 12m", "100% ~Fri 15:00").
     @ViewBuilder
-    private func metaText(percentInt: Int) -> some View {
-        if let pace, pace.runsOut {
-            Text(pace.fullAt.map { "~\(t.time($0))" } ?? pace.short(t.time))
+    private func metaText(percentInt: Int, sentence: Bool = false) -> some View {
+        if let pace, let fullAt = pace.fullAt {
+            Text((sentence ? "100% " : "") + "~\(t.moment(fullAt))")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .foregroundStyle(UsageLevel.warning.color)
                 .lineLimit(1)
         } else if let resetsAt {
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                Text(AntigravityGroupRow.compactRemaining(until: resetsAt, from: context.date))
+                let left = AntigravityGroupRow.compactRemaining(until: resetsAt, from: context.date)
+                Text(sentence ? t(.resetFmt, left) : left)
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.45))
                     .lineLimit(1)

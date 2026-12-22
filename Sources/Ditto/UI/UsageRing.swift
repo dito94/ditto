@@ -1,0 +1,340 @@
+import SwiftUI
+
+/// Settings → Limits: how the notch and the panel draw them.
+enum LimitStyle: String, CaseIterable, Identifiable {
+    /// The agent's logo with its use as an arc round it (`UsageRing`), one ring per agent in the notch.
+    case rings
+    /// A label, a small bar and the number, one or two rows in the notch (`QuotaBar`).
+    case bars
+
+    var id: String { rawValue }
+}
+
+/// Settings → Percentage in the notch: which window the number and the outer ring show; the other is the thin ring inside.
+enum RingLead: String, CaseIterable, Identifiable {
+    /// The shortest one: 5 hours.
+    case short
+    /// The longest one: the week.
+    case long
+
+    var id: String { rawValue }
+}
+
+private struct LimitStyleKey: EnvironmentKey {
+    static let defaultValue = LimitStyle.rings
+}
+
+extension EnvironmentValues {
+    /// Set on the whole notch from Settings (`NotchRootView`).
+    var limitStyle: LimitStyle {
+        get { self[LimitStyleKey.self] }
+        set { self[LimitStyleKey.self] = newValue }
+    }
+}
+
+/// An agent's logo with its use as an arc round it, from the top clockwise, in the colour of its level; optionally a
+/// second, thinner arc inside for its other window. After vinzdg/codenotch's `ProviderRing` (MIT, Copyright (c) 2026
+/// Vinz), redrawn at Ditto's sizes. Nothing in it moves by itself: it costs nothing between two readings.
+struct UsageRing: View {
+    let agent: AgentSource
+    /// Used, 0…100; nil when unknown (the track alone, the logo dimmed).
+    let percent: Double?
+    /// The other window's ring inside; nil = the agent has none.
+    var inner: Inner? = nil
+    /// Where the window ends up at this pace: a lighter arc beyond the use.
+    var projected: Double? = nil
+    /// Numbers that can no longer be refreshed (Claude Code signed out): the logo turns orange.
+    var alert = false
+    var diameter: CGFloat = 22
+    /// Changes ease in (false: the launch animation sets every frame itself).
+    var animated = true
+
+    struct Inner: Equatable {
+        var percent: Double?
+    }
+
+    /// Stroke widths, gaps and logo for a diameter: the logo takes what the rings leave.
+    struct Metrics: Equatable {
+        let stroke, innerStroke, innerInset, glyph: CGFloat
+
+        init(diameter: CGFloat, hasInner: Bool) {
+            stroke = max(2, diameter * 0.105)
+            innerStroke = max(1.2, diameter * 0.055)
+            innerInset = stroke + max(0.8, diameter * 0.04)
+            let used = hasInner ? innerInset + innerStroke + diameter * 0.05 : stroke + diameter * 0.1
+            glyph = diameter - 2 * used
+        }
+    }
+
+    /// The share of the circle for a percentage: nothing at 0 % (and when unknown), else never less than a dot, and a
+    /// full circle only at 100 % (the round ends would close it from about 95 %).
+    static func sweep(_ percent: Double?) -> Double {
+        guard let percent, percent > 0 else { return 0 }
+        return percent >= 99.5 ? 1 : min(max(percent / 100, 0.02), 0.95)
+    }
+
+    var body: some View {
+        let metrics = Metrics(diameter: diameter, hasInner: inner != nil)
+        // A window used up blocks the agent whatever the other says: both rings go red.
+        let spent = (percent ?? 0) >= 99.5 || (inner?.percent ?? 0) >= 99.5
+        ZStack {
+            if let projected, let percent, projected > percent {
+                arc(Self.sweep(projected), color: UsageLevel(percent: projected).color.opacity(0.26), width: metrics.stroke, inset: 0)
+            }
+            ring(percent, width: metrics.stroke, inset: 0, spent: spent)
+            if let inner {
+                ring(inner.percent, width: metrics.innerStroke, inset: metrics.innerInset, spent: spent).opacity(0.85)
+            }
+            AgentGlyph(agent: agent)
+                .fill(alert ? Color.orange : agent.logoTint, style: FillStyle(eoFill: true))
+                .frame(width: metrics.glyph, height: metrics.glyph)
+                .opacity(percent == nil ? 0.45 : spent ? 0.5 : 1)
+        }
+        .frame(width: diameter, height: diameter)
+        .animation(animated ? .smooth(duration: 0.8) : nil, value: percent)
+        .animation(animated ? .smooth(duration: 0.8) : nil, value: inner)
+        .accessibilityElement()
+        .accessibilityLabel("\(agent.limitsName) \(percent.map { "\(Int($0.rounded()))%" } ?? "–")")
+    }
+
+    private func ring(_ percent: Double?, width: CGFloat, inset: CGFloat, spent: Bool) -> some View {
+        ZStack {
+            Circle().inset(by: inset).strokeBorder(.white.opacity(0.16), lineWidth: width)
+            arc(Self.sweep(percent), color: spent ? UsageLevel.critical.color : UsageLevel(percent: percent ?? 0).color, width: width, inset: inset)
+        }
+    }
+
+    private func arc(_ sweep: Double, color: Color, width: CGFloat, inset: CGFloat) -> some View {
+        Circle()
+            .inset(by: inset + width / 2)
+            .trim(from: 0, to: sweep)
+            .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+    }
+}
+
+/// One agent in the notch (`UsageModel.notchRings`): the ring's window, and the thin one inside.
+struct NotchRing: Equatable, Identifiable {
+    struct Window: Equatable {
+        /// "5h", "7d"; "–" while there is no reading.
+        var label: String
+        var percent: Double?
+    }
+
+    let agent: AgentSource
+    var main: Window
+    var other: Window?
+
+    var id: AgentSource { agent }
+    /// The number under the ring: the main window's, or the other's once that one is used up (it is what blocks you).
+    var shown: Double? { (other?.percent ?? 0) >= 99.5 ? other?.percent : main.percent }
+    var inner: UsageRing.Inner? { other.map { UsageRing.Inner(percent: $0.percent) } }
+}
+
+/// The notch's rings, in the limits wing (`CollapsedContent`), 66–70 pt wide:
+/// - several agents: a ring each with its number under it;
+/// - one agent: its ring, the number beside it, and under that number the task timer, the session dots or the other
+///   window;
+/// - a Pomodoro under way: one ring, the rounds and the countdown beside it.
+struct RingWing: View {
+    let rings: [NotchRing]
+    let height: CGFloat
+    let font: TimeFont
+    /// Claude's numbers are old / can no longer be refreshed.
+    let stale: Bool
+    let signedOut: Bool
+    let dots: [SessionDot]
+    let since: Date?
+    let pomodoro: PomodoroStore
+    let onTapPomodoro: () -> Void
+
+    var body: some View {
+        if pomodoro.isActive, let ring = rings.first {
+            HStack(spacing: 4) {
+                gauge(ring, diameter: wide)
+                PomodoroWingRow(store: pomodoro, font: font, stacked: true)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onTapPomodoro)
+            }
+            .transition(.opacity)
+        } else if rings.count > 1 {
+            HStack(spacing: rings.count > 2 ? 2.5 : 8) {
+                ForEach(rings) { ring in
+                    VStack(spacing: 1) {
+                        gauge(ring, diameter: small)
+                        number(ring.shown, size: 8, alert: alert(ring))
+                            .frame(minWidth: small, minHeight: 8, maxHeight: 8)
+                            .opacity(opacity(ring))
+                    }
+                }
+            }
+            .transition(.opacity)
+        } else if let ring = rings.first {
+            HStack(spacing: 4) {
+                gauge(ring, diameter: wide)
+                column(ring)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// Ring over number: 1 pt clear of the pill's edges on a 32 pt notch, up to 24 pt on taller ones. Three fit in 70 pt.
+    private var small: CGFloat { min(max(height - 11, 16), rings.count > 2 ? 20 : 24) }
+    /// Ring alone.
+    private var wide: CGFloat { min(max(height - 6, 18), 26) }
+
+    /// Several rings: their numbers sit at the bottom, so clear of the pill's rounded corner (`CollapsedContent` pads).
+    static func cornerInset(rings: Int, pomodoro: Bool) -> CGFloat { rings > 1 && !pomodoro ? 4 : 0 }
+
+    private func alert(_ ring: NotchRing) -> Bool { ring.agent == .claude && signedOut }
+
+    private func opacity(_ ring: NotchRing) -> Double { ring.agent == .claude && stale && !signedOut ? 0.45 : 1 }
+
+    private func gauge(_ ring: NotchRing, diameter: CGFloat) -> some View {
+        UsageRing(agent: ring.agent, percent: ring.main.percent, inner: ring.inner,
+                  alert: alert(ring), diameter: diameter)
+            .opacity(opacity(ring))
+            .animation(.easeInOut(duration: 0.4), value: stale)
+            .anchorPreference(key: LaunchBarAnchors.self, value: .bounds) {
+                [LaunchBarAnchors.Entry(bounds: $0, label: ring.main.label, percent: ring.main.percent, agent: ring.agent, ring: true, inner: ring.inner)]
+            }
+    }
+
+    private func column(_ ring: NotchRing) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 3) {
+                // The dots need the room of the label and of the "%" (the ring says what the number is).
+                if dots.isEmpty { label(ring.main.label, alert: alert(ring)) }
+                number(ring.main.percent, size: 10, unit: dots.isEmpty, alert: alert(ring))
+                if !dots.isEmpty { SessionDots(dots: dots).scaleEffect(0.75, anchor: .leading).frame(width: 18, alignment: .leading) }
+            }
+            .opacity(opacity(ring))
+            if let since {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(Elapsed.clock(context.date.timeIntervalSince(since)))
+                        .font(font.font(size: font == .minecraft ? 8 : 10))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+                .transition(.opacity)
+            } else if let other = ring.other {
+                HStack(spacing: 3) {
+                    label(other.label, alert: alert(ring))
+                    number(other.percent, size: 10, alert: alert(ring)).opacity(0.6)
+                }
+                .opacity(opacity(ring))
+                .transition(.opacity)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(width: 37, alignment: .leading)
+        .animation(.easeOut(duration: 0.25), value: since == nil)
+        .animation(.easeOut(duration: 0.25), value: dots.isEmpty)
+    }
+
+    private func label(_ text: String, alert: Bool) -> some View {
+        Text(text)
+            .font(font.font(size: font == .minecraft ? 7 : 9))
+            .foregroundStyle(alert ? Color.orange : .white.opacity(0.5))
+    }
+
+    /// `alert`: signed out, the number in orange like the logo (whose own coral is close to it).
+    private func number(_ percent: Double?, size: CGFloat, unit: Bool = true, alert: Bool) -> some View {
+        Text(percent.map { "\(Int($0.rounded()))\(unit ? "%" : "")" } ?? "–")
+            .font(font.font(size: font == .minecraft ? size - 1.5 : size))
+            .foregroundStyle(alert ? Color.orange : .white.opacity(0.92))
+            .contentTransition(.numericText())
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// One agent's limits, for the hover card.
+struct AgentLimits: Identifiable {
+    struct Window: Identifiable {
+        let id: String
+        /// "5h", "7d", or the model's name ("Fable").
+        let label: String
+        let percent: Double
+        let resetsAt: Date?
+        let pace: PaceForecast?
+    }
+
+    let agent: AgentSource
+    /// The same ring as in the notch.
+    let ring: NotchRing?
+    let windows: [Window]
+    var id: AgentSource { agent }
+
+    /// Every agent followed that has a reading, Claude first; at most three windows each, what the card has room for.
+    @MainActor
+    static func all(_ usage: UsageModel, lead: RingLead) -> [AgentLimits] {
+        let rows = usage.rows + usage.antigravityNotchRows
+        let rings = usage.notchRings(lead: lead)
+        return [AgentSource.claude, .codex, .antigravity].compactMap { agent in
+            let windows = rows.filter { AgentSource(ofRow: $0.id) == agent }.prefix(3).map { row in
+                Window(id: row.id, label: label(row, agent: agent), percent: row.percent, resetsAt: row.resetsAt,
+                       // Claude's 5 hours: the card's last line says it (`PaceLine`).
+                       pace: row.id == "session" ? nil : usage.forecast(row))
+            }
+            return windows.isEmpty ? nil : AgentLimits(agent: agent, ring: rings.first { $0.agent == agent }, windows: Array(windows))
+        }
+    }
+
+    private static func label(_ row: UsageRow, agent: AgentSource) -> String {
+        switch agent {
+        case .claude: row.id == "session" ? "5h" : row.id == "weekly" ? "7d" : row.title
+        case .codex: CodexLimits.shortLabel(ofRow: row.id)
+        case .antigravity: AntigravityLimits.shortWindowLabel(row.title)
+        }
+    }
+}
+
+/// The hover card's line for an agent: its ring (its logo alone with the bars style), then each window's number over its
+/// reset, or over the time it runs out at this pace, in amber.
+struct AgentLimitsRow: View {
+    let limits: AgentLimits
+    let signedOut: Bool
+    let now: Date
+    @Environment(\.t) private var t
+    @Environment(\.limitStyle) private var style
+
+    var body: some View {
+        let alert = limits.agent == .claude && signedOut
+        HStack(spacing: 10) {
+            if style == .rings {
+                UsageRing(agent: limits.agent, percent: limits.ring?.main.percent, inner: limits.ring?.inner, alert: alert, diameter: 28)
+            } else {
+                AgentGlyph(agent: limits.agent)
+                    .fill(alert ? Color.orange : limits.agent.logoTint, style: FillStyle(eoFill: true))
+                    .frame(width: 14, height: 14)
+            }
+            ForEach(limits.windows) { window in
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(window.label).foregroundStyle(.white.opacity(0.5))
+                        Text("\(Int(window.percent.rounded()))%").foregroundStyle(UsageLevel(percent: window.percent).color)
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    detail(window)
+                        .font(.system(size: 9.5))
+                }
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func detail(_ window: AgentLimits.Window) -> Text {
+        if let full = window.pace?.fullAt {
+            return Text("100% ~\(t.moment(full, now: now))").foregroundStyle(UsageLevel.warning.color)
+        }
+        if let end = window.resetsAt, end > now {
+            return Text(t(.resetFmt, AntigravityGroupRow.compactRemaining(until: end, from: now))).foregroundStyle(.white.opacity(0.45))
+        }
+        return Text(" ")
+    }
+}

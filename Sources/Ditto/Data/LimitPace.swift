@@ -53,24 +53,52 @@ struct PaceForecast: Equatable {
     }
 }
 
-/// The 5-hour window crossed 80 % or 95 %: what the mascot's bubble says about it.
+extension PaceForecast {
+    /// The windows whose readings aren't kept (the weekly ones, Codex's and Gemini's): their average pace since they
+    /// began, carried on to the reset. nil = can't tell yet: no reset time, less than a fifth of the window gone
+    /// (an hour of five, a day and a half of a week), nothing used, or already at 100 %.
+    static func steady(percent: Double, resetsAt: Date?, minutes: Int, now: Date = .now) -> PaceForecast? {
+        let length = TimeInterval(minutes * 60)
+        guard let end = resetsAt, end > now, percent > 0, percent < 100 else { return nil }
+        let elapsed = length - end.timeIntervalSince(now)
+        guard elapsed >= length / 5, elapsed <= length else { return nil }
+        let perHour = percent / elapsed * 3600
+        let atReset = percent * length / elapsed
+        var fullAt: Date?
+        if atReset > 100 {
+            // Up to the next hour for a window of days, the next 5 minutes for one of hours; never past the reset.
+            let step: TimeInterval = minutes >= 1440 ? 3600 : 300
+            let eta = now.addingTimeInterval((100 - percent) / perHour * 3600)
+            let rounded = Date(timeIntervalSinceReferenceDate: (eta.timeIntervalSinceReferenceDate / step).rounded(.up) * step)
+            if rounded < end { fullAt = rounded }
+        }
+        return PaceForecast(perHour: (perHour * 10).rounded() / 10, fullAt: fullAt, atReset: min(100, atReset).rounded(), resetsAt: end)
+    }
+}
+
+/// A limit crossed 80 % or 95 %: what the mascot's bubble says about it.
 struct LimitAlert {
     let level: LimitLevel
     let percent: Double
     let resetsAt: Date?
     let pace: PaceForecast?
+    /// Which limit: "5h" (Claude's), "Claude 7d", "Gemini 5h"…
+    var name = "5h"
+
+    /// Claude's 5-hour window: the mascots have lines that name it.
+    var isFiveHour: Bool { name == "5h" }
 
     /// First line when a mascot has no lines of its own for it.
     var line: String {
-        level == .critical ? "Almost out of the 5h limit!" : "Heads up: the 5h limit is filling up!"
+        level == .critical ? "Almost out of the \(name) limit!" : "Heads up: the \(name) limit is filling up!"
     }
 
     /// Second line: where the window stands, and when it runs out at this pace (else when it resets).
     var detail: String {
-        // Same clock as the rest of the notch (`Strings.time`): follows the language chosen in Settings.
-        let clock = { (date: Date) in date.formatted(.dateTime.hour().minute().locale(Fmt.locale)) }
-        if percent >= 100 { return "5h limit reached" + (resetsAt.map { " · resets \(clock($0))" } ?? "") }
-        let used = "5h limit at \(Int(percent.rounded()))%"
+        // Same clock as the rest of the notch.
+        let clock = { (date: Date) in Strings.moment(date) }
+        if percent >= 100 { return "\(name) limit reached" + (resetsAt.map { " · resets \(clock($0))" } ?? "") }
+        let used = "\(name) limit at \(Int(percent.rounded()))%"
         if let full = pace?.fullAt { return "\(used) · at this pace 100% ~\(clock(full))" }
         return used + (resetsAt.map { " · resets \(clock($0))" } ?? "")
     }
@@ -180,10 +208,56 @@ struct LimitPace: Codable {
     }
 }
 
+/// The alerts already given for the other limits (weekly, Codex's, Gemini's): 80 % then 95 %, once each per window.
+/// Saved in UserDefaults ("clawdio.limitAlerts") so a relaunch doesn't repeat them.
+struct LimitAlertLog: Codable, Equatable {
+    struct Given: Codable, Equatable {
+        var level: LimitLevel
+        var end: Date?
+    }
+
+    var given: [String: Given] = [:]
+
+    private static let key = "clawdio.limitAlerts"
+
+    static func load() -> LimitAlertLog {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let saved = try? JSONDecoder().decode(LimitAlertLog.self, from: data) else { return LimitAlertLog() }
+        return saved
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+
+    /// The rows that call for an alert not given yet, the most serious (then the fullest) first; they count as given.
+    mutating func due(_ rows: [UsageRow], now: Date) -> [(row: UsageRow, level: LimitLevel)] {
+        var out: [(row: UsageRow, level: LimitLevel)] = []
+        for row in rows {
+            if let last = given[row.id], Self.over(last, row, now: now) { given[row.id] = nil }
+            guard let level = [LimitLevel(percent: row.percent), LimitLevel(severity: row.severity)].compactMap({ $0 }).max(),
+                  given[row.id].map({ $0.level < level }) ?? true else { continue }
+            given[row.id] = Given(level: level, end: row.resetsAt)
+            out.append((row, level))
+        }
+        return out.sorted { ($0.level, $0.row.percent) > ($1.level, $1.row.percent) }
+    }
+
+    /// Another window than the one the alert was about: its end has passed, the reading names an end more than an hour
+    /// away from it, or the use has dropped well below the first alert (a reset ahead of time).
+    private static func over(_ last: Given, _ row: UsageRow, now: Date) -> Bool {
+        if let end = last.end {
+            if end <= now { return true }
+            if let named = row.resetsAt, abs(named.timeIntervalSince(end)) > 3600 { return true }
+        }
+        return row.percent < 70 && LimitLevel(severity: row.severity) == nil
+    }
+}
+
 #if DEBUG
 extension LimitPace {
     /// `Clawdio --pace-selftest`: the forecast and the alerts on made-up readings (nothing saved, no network).
-    static func selfTest() -> [String] {
+    @MainActor static func selfTest() -> [String] {
         let now = Date.now
         var out: [String] = []
         func check(_ name: String, _ ok: Bool, _ info: String = "") { out.append("\(ok ? "ok  " : "FAIL") \(name)\(info.isEmpty ? "" : " — \(info)")") }
@@ -263,15 +337,57 @@ extension LimitPace {
         check("7 days read", week?.weekly?.percent == 13 && week?.weekly?.resetsAt != nil && week?.weekly?.severity == "warning")
         check("7 days between Session and Fable", week?.rows.map(\.id) == ["session", "weekly", "fable"])
         let fallback = UsageSnapshot(rows: [UsageRow(id: "session", title: "Session", percent: 8, resetsAt: nil),
-                                            UsageRow(id: "weekly", title: "Semaine", percent: 13, resetsAt: nil),
+                                            UsageRow(id: "weekly", title: "Weekly", percent: 13, resetsAt: nil),
                                             UsageRow(id: "opus", title: "Opus", percent: 1, resetsAt: nil)], plan: nil, fetchedAt: now)
         check("7 days kept from fallbacks; Opus/Sonnet still hidden", fallback.weekly?.percent == 13 && !fallback.rows.contains { $0.id == "opus" })
 
         // The desktop app's copy names no window end and no plan: both stay from the live reading before it, while that
         // window runs and it is the same one.
-        let live = UsageSnapshot(rows: [row(40, end, severity: "normal"), UsageRow(id: "weekly", title: "Semaine", percent: 13, resetsAt: now.addingTimeInterval(86400))],
+        let live = UsageSnapshot(rows: [row(40, end, severity: "normal"), UsageRow(id: "weekly", title: "Weekly", percent: 13, resetsAt: now.addingTimeInterval(86400))],
                                  plan: "team", fetchedAt: now.addingTimeInterval(-300))
         func copy(_ percent: Double) -> UsageSnapshot { UsageSnapshot(rows: [row(percent, nil)], plan: nil, fetchedAt: now) }
+        // The windows without a history (weekly, Codex, Gemini): the average since they began, and one alert per level.
+        let week1 = 7 * 1440
+        let half = now.addingTimeInterval(3.5 * 86400) // halfway through a week
+        let runs = PaceForecast.steady(percent: 70, resetsAt: half, minutes: week1, now: now)
+        // 70 % in 3.5 days: the last 30 % take 1.5 days.
+        check("weekly pace runs out", runs?.fullAt.map { abs($0.timeIntervalSince(now.addingTimeInterval(1.5 * 86400))) <= 3600 } ?? false, "\(runs?.fullAt.map { "\($0)" } ?? "never")")
+        let holds = PaceForecast.steady(percent: 30, resetsAt: half, minutes: week1, now: now)
+        check("weekly pace lasts", holds?.fullAt == nil && holds?.atReset == 60, "~\(holds?.atReset ?? -1)% at reset")
+        check("weekly pace too early to tell", PaceForecast.steady(percent: 20, resetsAt: now.addingTimeInterval(5.8 * 86400), minutes: week1, now: now) == nil
+              && PaceForecast.steady(percent: 26, resetsAt: now.addingTimeInterval(4.1 * 3600), minutes: 300, now: now) == nil)
+        check("no pace without a reset time, at 0 % or at 100 %", PaceForecast.steady(percent: 20, resetsAt: nil, minutes: week1, now: now) == nil
+              && PaceForecast.steady(percent: 0, resetsAt: half, minutes: week1, now: now) == nil
+              && PaceForecast.steady(percent: 100, resetsAt: half, minutes: week1, now: now) == nil)
+        check("no pace when the reset is further than the window is long", PaceForecast.steady(percent: 20, resetsAt: now.addingTimeInterval(9 * 86400), minutes: week1, now: now) == nil)
+        var log = LimitAlertLog()
+        func other(_ id: String, _ p: Double, _ end: Date?) -> UsageRow { UsageRow(id: id, title: "", percent: p, resetsAt: end) }
+        let given = [60, 82, 90, 96, 99].map { p in log.due([other("weekly", p, half)], now: now).first.map { "\($0.level)" } ?? "-" }
+        check("weekly alerts 80/95 once", given == ["-", "warning", "-", "critical", "-"], given.joined(separator: " "))
+        check("the same end a little off: same window", log.due([other("weekly", 99, half.addingTimeInterval(90))], now: now).isEmpty)
+        check("next window alerts again", log.due([other("weekly", 85, half.addingTimeInterval(7 * 86400))], now: now).first?.level == .warning)
+        check("used up, then reset early, then used again", {
+            var early = LimitAlertLog()
+            _ = early.due([other("weekly", 100, half)], now: now)
+            _ = early.due([other("weekly", 2, half)], now: now)
+            return early.due([other("weekly", 81, half)], now: now).count == 1
+        }())
+        check("several at once: the most serious first, all given", {
+            var many = LimitAlertLog()
+            let rows = [other("weekly", 84, half), other("codex/codex/10080", 97, half), other("fable", 88, half)]
+            return many.due(rows, now: now).map(\.row.id) == ["codex/codex/10080", "fable", "weekly"] && many.due(rows, now: now).isEmpty
+        }())
+        check("saved and read back", (try? JSONDecoder().decode(LimitAlertLog.self, from: JSONEncoder().encode(log))) == log)
+        let far = LimitAlert(level: .warning, percent: 82, resetsAt: half, pace: nil, name: "Claude 7d")
+        check("the bubble names the limit", far.detail.hasPrefix("Claude 7d limit at 82% · resets ") && far.line.contains("Claude 7d") && !far.isFiveHour, far.detail)
+        check("no \"5h\" line for another limit", AvatarCharacter.allCases.allSatisfy { character in
+            [LimitLevel.warning, .critical].allSatisfy { level in
+                (0..<12).allSatisfy { _ in
+                    let said = Announcement(kind: .limit(level), line: far.line, detail: "", fiveHour: false)
+                    return !(LineDeck.shared.line(for: said, character: character) ?? "").contains("5h")
+                }
+            }
+        })
         let carried = copy(42).completed(from: live, now: now)
         check("local copy keeps the window's end, the plan and the other rows", carried.session?.percent == 42 && carried.session?.resetsAt == end
               && carried.plan == "team" && carried.weekly?.percent == 13 && carried.fetchedAt == now)

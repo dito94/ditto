@@ -39,7 +39,7 @@ struct UsageSnapshot: Equatable, Codable {
         }
         // The overall 7-day limit (`seven_day`; its severity also in `limits` as `weekly_all`).
         if let window = response.sevenDay, let percent = window.utilization {
-            rows.append(UsageRow(id: "weekly", title: "Semaine", percent: percent, resetsAt: window.resetsAt,
+            rows.append(UsageRow(id: "weekly", title: "Weekly", percent: percent, resetsAt: window.resetsAt,
                                  severity: window.severity ?? response.weeklyLimit?.severity))
         }
         // Team plans: Fable has its own weekly limit (only the usage API reports it, not the fallbacks).
@@ -93,7 +93,7 @@ struct UsageSnapshot: Equatable, Codable {
             rows.append(UsageRow(id: "session", title: "Session", percent: fh, resetsAt: nil))
         }
         if age < 7 * 86400, let sd = (usage["sd"] as? NSNumber)?.doubleValue {
-            rows.append(UsageRow(id: "weekly", title: "Semaine", percent: sd, resetsAt: nil))
+            rows.append(UsageRow(id: "weekly", title: "Weekly", percent: sd, resetsAt: nil))
         }
         return rows.isEmpty ? nil : UsageSnapshot(rows: rows, plan: nil, fetchedAt: sampledAt)
     }
@@ -108,7 +108,7 @@ struct UsageSnapshot: Equatable, Codable {
             let data = try? Data(contentsOf: url),
             let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
-        let rows: [UsageRow] = [("session", "Session", "five_hour"), ("weekly", "Semaine", "seven_day")].compactMap { id, title, key in
+        let rows: [UsageRow] = [("session", "Session", "five_hour"), ("weekly", "Weekly", "seven_day")].compactMap { id, title, key in
             guard let window = root[key] as? [String: Any],
                   let percent = (window["used_percentage"] as? NSNumber)?.doubleValue else { return nil }
             let resets = (window["resets_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
@@ -421,6 +421,31 @@ final class UsageModel {
     /// Two bars chosen and both can show: the notch keeps both rows to them (the task timer then only in the hover card).
     func notchBarsArePair(choice: String) -> Bool { chosenNotchBars(choice).count == 2 }
 
+    /// The notch's rings (Settings → Limits → Rings): one per agent followed, Claude first, each with its shortest
+    /// window and its longest: `lead` says which of the two is the outer ring, the other goes inside. An agent with no
+    /// reading yet keeps its ring, empty. A Codex model's own limit stays in the panel, like Claude's Fable one.
+    func notchRings(lead: RingLead) -> [NotchRing] {
+        func ring(_ agent: AgentSource, _ windows: [NotchRing.Window]) -> NotchRing {
+            guard let short = windows.first else { return NotchRing(agent: agent, main: .init(label: "–", percent: nil)) }
+            guard windows.count > 1, let long = windows.last else { return NotchRing(agent: agent, main: short) }
+            return lead == .short ? NotchRing(agent: agent, main: short, other: long) : NotchRing(agent: agent, main: long, other: short)
+        }
+        var rings: [NotchRing] = []
+        if showClaude {
+            // Without a reading: the 5-hour ring, empty (not every plan has a weekly limit).
+            let week = snapshot?.weekly.map { NotchRing.Window(label: "7d", percent: $0.percent) }
+            rings.append(ring(.claude, [.init(label: "5h", percent: snapshot?.session?.percent)] + [week].compactMap { $0 }))
+        }
+        if showCodex {
+            let plan = codexRows.filter { $0.id.hasPrefix(CodexLimits.rowPrefix + "codex/") }
+            rings.append(ring(.codex, (plan.isEmpty ? Array(codexRows.prefix(1)) : plan).map { .init(label: CodexLimits.shortLabel(ofRow: $0.id), percent: $0.percent) }))
+        }
+        if showAntigravity {
+            rings.append(ring(.antigravity, antigravityNotchRows.map { .init(label: AntigravityLimits.shortWindowLabel($0.title), percent: $0.percent) }))
+        }
+        return rings
+    }
+
     private func claudeBar(_ id: String) -> NotchBar {
         id == "weekly" ? NotchBar(id: "weekly", row: snapshot?.weekly, label: "7d", codex: false)
                        : NotchBar(id: "session", row: snapshot?.session, label: "5h", codex: false)
@@ -584,7 +609,10 @@ final class UsageModel {
             Task { await refreshAntigravity(force: force) }
         }
         // Claude not followed (Settings → Agents → Codex/Antigravity): nothing to ask Anthropic.
-        guard showClaude else { return .seconds(30) }
+        guard showClaude else {
+            noteOtherLimits()
+            return .seconds(30)
+        }
 
         if !signInChecked {
             // Once at launch, so the panel can show how long the sign-in is valid before the first live attempt.
@@ -623,7 +651,7 @@ final class UsageModel {
 
     /// Where the 5-hour window is heading at the last hour's pace (nil = not enough recent readings).
     private(set) var pace: PaceForecast?
-    /// The 5-hour window crossed 80 % or 95 % (once each per window): the mascot says so (`SessionStore.announceLimit`).
+    /// A limit crossed 80 % or 95 % (once each per window): the mascot says so (`SessionStore.announceLimit`).
     @ObservationIgnored var onLimitAlert: ((LimitAlert) -> Void)?
     @ObservationIgnored private var limitPace = LimitPace.load()
     @ObservationIgnored private var lastLimitKinds = ""
@@ -650,7 +678,87 @@ final class UsageModel {
             Self.diag("limit: 5h at \(Int(row.percent.rounded()))% (\(row.severity ?? "no severity")) — \(alert) alert"
                 + (forecast?.fullAt.map { ", 100% around \($0)" } ?? ""))
             onLimitAlert?(LimitAlert(level: alert, percent: row.percent, resetsAt: row.resetsAt, pace: forecast))
+        } else {
+            noteOtherLimits() // (one bubble at a time: with one just out, they wait for the next round)
         }
+    }
+
+    @ObservationIgnored private var alertLog = LimitAlertLog.load()
+
+    /// The same alerts for every other limit on show: Claude's weekly ones, Codex's, Gemini's. From readings less than
+    /// 15 minutes old for Claude, an hour for the others (theirs only move when used).
+    private func noteOtherLimits() {
+        let now = Date.now
+        var rows: [UsageRow] = []
+        if showClaude, let snapshot, now.timeIntervalSince(snapshot.fetchedAt) < 15 * 60 {
+            rows += snapshot.rows.filter { $0.id != "session" }
+        }
+        rows += codexRows.filter { codexReadAt($0.id).map { now.timeIntervalSince($0) < 3600 } ?? false }
+        if let readAt = antigravityReading?.readAt, now.timeIntervalSince(readAt) < 3600 { rows += antigravityNotchRows }
+        let before = alertLog
+        let due = alertLog.due(rows, now: now)
+        if alertLog != before { alertLog.save() }
+        // Several at once (the first time they are looked at): the most serious one speaks.
+        guard let first = due.first else { return }
+        let name = Self.limitName(first.row)
+        Self.diag("limit: \(name) at \(Int(first.row.percent.rounded()))% — \(first.level) alert")
+        onLimitAlert?(LimitAlert(level: first.level, percent: first.row.percent, resetsAt: first.row.resetsAt, pace: forecast(first.row), name: name))
+    }
+
+    /// "Claude 7d", "Fable", "Codex 5h", "Gemini 7d": a limit's name in a sentence.
+    static func limitName(_ row: UsageRow) -> String {
+        switch AgentSource(ofRow: row.id) {
+        case .codex: return "\(row.title.isEmpty ? "Codex" : row.title) \(CodexLimits.shortLabel(ofRow: row.id))"
+        case .antigravity: return "Gemini \(AntigravityLimits.shortWindowLabel(row.title))"
+        case .claude:
+            switch row.id {
+            case "session": return "Claude 5h"
+            case "weekly": return "Claude 7d"
+            default: return row.title
+            }
+        }
+    }
+
+    /// Where a limit is heading: Claude's 5 hours at the last hour's pace (`pace`), the others at their average since the
+    /// window began.
+    func forecast(_ row: UsageRow, now: Date = .now) -> PaceForecast? {
+        let minutes: Int?
+        switch AgentSource(ofRow: row.id) {
+        case .codex: minutes = CodexLimits.minutes(ofRow: row.id)
+        case .antigravity:
+            switch AntigravityLimits.shortWindowLabel(row.title) {
+            case "5h": minutes = 300
+            case "7d": minutes = 7 * 1440
+            default: minutes = nil
+            }
+        case .claude:
+            if row.id == "session" { return pace }
+            minutes = 7 * 1440 // the week, and the models' own weekly limits
+        }
+        return minutes.flatMap { PaceForecast.steady(percent: row.percent, resetsAt: row.resetsAt, minutes: $0, now: now) }
+    }
+
+    /// A turn just ended: its agent's limits are read again a few seconds later (they take a moment to move). Claude's
+    /// only when the usage API answers normally: never while it limits requests or the sign-in needs seeing to, nor
+    /// through the year pass, whose readings cost a little.
+    func refreshAfterTurn(_ agent: AgentSource) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self else { return }
+            switch agent {
+            case .codex: await refreshCodex(ifOlderThan: 30)
+            case .antigravity: await refreshAntigravity(ifOlderThan: 30)
+            case .claude: await refreshLive(ifOlderThan: 30)
+            }
+        }
+    }
+
+    /// Claude's live figures ahead of their round (every 2 minutes), when the last ones are older than `age`.
+    func refreshLive(ifOlderThan age: TimeInterval) async {
+        guard showClaude, !isRefreshing, !needsSignIn, !usingPass, lastFailure.isEmpty, retryAt == nil,
+              let liveAt, Date.now.timeIntervalSince(liveAt) > age, Date.now.timeIntervalSince(liveAt) < 600 else { return }
+        nextLive = .now
+        await refresh()
     }
 
     /// The usage API's `limits` (kind, scope, severity), logged when they change: their words aren't documented.

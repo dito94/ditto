@@ -250,9 +250,9 @@ struct NotchRootView: View {
             .overlay(alignment: .top) {
                 ZStack {
                     // Not while a bubble is up (it hangs in the same place): the bubble wins, the list comes back after.
-                    // With nothing active, still shown when the 5h window runs out before its reset at this pace.
-                    if mode == .hovered, sessions.announcement == nil, !sessions.active.isEmpty || usage.pace?.runsOut == true || pomodoro.isActive {
-                        ActiveSessionsCard(sessions: sessions, pace: usage.pace, clock: settings.taskTimer, pomodoro: pomodoro)
+                    // The limits are always on it, so it shows with nothing active too.
+                    if mode == .hovered, sessions.announcement == nil, !sessions.active.isEmpty || !usage.rows.isEmpty || !usage.antigravityGroups.isEmpty || pomodoro.isActive {
+                        ActiveSessionsCard(usage: usage, lead: settings.ringLead, sessions: sessions, pace: usage.pace, clock: settings.taskTimer, pomodoro: pomodoro)
                             .transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity))
                     }
                 }
@@ -286,7 +286,7 @@ struct NotchRootView: View {
                 if let burstStart {
                     GeometryReader { proxy in
                         let size = proxy.size
-                        let bars = anchors.map { LaunchBar(frame: proxy[$0.bounds], label: $0.label, percent: $0.percent, codex: $0.codex) }
+                        let bars = anchors.map { LaunchBar(frame: proxy[$0.bounds], label: $0.label, percent: $0.percent, agent: $0.agent, ring: $0.ring, inner: $0.inner) }
                         let centre = LaunchBurst.mascotCenter(size: size, notch: state.geometry.notchSize)
                         ZStack(alignment: .topLeading) {
                             LaunchBurst(notch: state.geometry.notchSize, pill: pillShape(in: size), bars: bars,
@@ -310,6 +310,7 @@ struct NotchRootView: View {
             }
             // Chaînes de l'interface : lues ici, donc tout le popup se redessine au changement de langue.
             .environment(\.t, settings.t)
+            .environment(\.limitStyle, settings.limitStyle)
             .environment(\.avatarCharacter, settings.avatar)
             .environment(\.agentChoice, settings.agents)
             // After a meltdown (ten clicks on the mascot), every avatar sulks for a while.
@@ -606,6 +607,7 @@ private struct CollapsedContent: View {
         .frame(width: wingWidth, alignment: clawdOnLeft ? .leading : .trailing)
 
         let bars = usage.notchBars(choice: settings.notchBar)
+        let rings = settings.limitStyle == .rings ? wingRings : []
         // When Pomodoro is active, Row 2 of the wing shows Promethee-style round dots + live countdown.
         // Otherwise: the task timer (Settings) goes under the main bar, or the second bar / session dots.
         let pomoActive = pomodoro.isActive
@@ -619,6 +621,14 @@ private struct CollapsedContent: View {
                 // Dimmed when Claude's numbers are more than 20 minutes old (open the panel to see their age).
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     let age = usage.snapshot.map { context.date.timeIntervalSince($0.fetchedAt) } ?? 0
+                    if settings.limitStyle == .rings {
+                        RingWing(rings: rings, height: geometry.notchSize.height, font: settings.timeFont,
+                                 stale: age > 20 * 60, signedOut: usage.needsSignIn, dots: rings.count == 1 && !pomoActive ? sessions.sessionDots : [],
+                                 since: since, pomodoro: pomodoro, onTapPomodoro: onTapPomodoro)
+                            .animation(.easeOut(duration: 0.25), value: pomoActive)
+                            .opacity(launching ? 0 : 1)
+                            .animation(.easeOut(duration: 0.35), value: launching)
+                    } else {
                     // The limit chosen in Settings (Claude's 5h by default); with both agents followed, the other one's
                     // under it; else the task timer, or with several sessions active a dot each under the bar (in the
                     // timer's glyph place when it shows; Fable: in the panel).
@@ -633,7 +643,8 @@ private struct CollapsedContent: View {
                                 .opacity(!bar.codex && !bar.antigravity && age > 20 * 60 && !usage.needsSignIn ? 0.45 : 1)
                                 .animation(.easeInOut(duration: 0.4), value: age > 20 * 60)
                                 .anchorPreference(key: LaunchBarAnchors.self, value: .bounds) {
-                                    [LaunchBarAnchors.Entry(bounds: $0, label: bar.label, percent: bar.row?.percent, codex: bar.codex)]
+                                    [LaunchBarAnchors.Entry(bounds: $0, label: bar.label, percent: bar.row?.percent,
+                                                            agent: bar.codex ? .codex : bar.antigravity ? .antigravity : .claude)]
                                 }
                         }
                         if pomoActive {
@@ -655,12 +666,13 @@ private struct CollapsedContent: View {
                     .animation(.easeOut(duration: 0.25), value: timer)
                     .opacity(launching ? 0 : 1)
                     .animation(.easeOut(duration: 0.35), value: launching)
+                    }
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.62), value: leftReady)
-        .padding(clawdOnLeft ? .trailing : .leading, (clawdOnLeft ? 8 : 12) + growHalf) // clear of the pill's rounded corner
+        .padding(clawdOnLeft ? .trailing : .leading, (clawdOnLeft ? 8 : 12) + growHalf + (clawdOnLeft ? RingWing.cornerInset(rings: rings.count, pomodoro: pomoActive) : 0)) // clear of the pill's rounded corner
         .frame(width: wingWidth, alignment: clawdOnLeft ? .trailing : .leading)
 
         // Clawd in one wing, the limit bars in the other (Settings → Clawd position).
@@ -683,7 +695,7 @@ private struct CollapsedContent: View {
         .onChange(of: need) { _, _ in quietSince = .now }
         .onChange(of: sessions.announcement?.id) { _, id in if id != nil { glance += 1 } }
         // The main bar's number moved: now and then it goes to have a look at it.
-        .onChange(of: Int(bars.first?.row?.percent ?? -1)) { old, new in
+        .onChange(of: Int((settings.limitStyle == .rings ? rings.first?.main.percent : bars.first?.row?.percent) ?? -1)) { old, new in
             guard old >= 0, new != old else { return }
             Task { await peek(onLeft: clawdOnLeft) }
         }
@@ -691,6 +703,13 @@ private struct CollapsedContent: View {
                           ready: mascotReady, hovered: hovered, bubble: sessions.announcement != nil)) {
             await roam(need: need, thinking: sessions.headlineTool == nil && need == .working, onLeft: clawdOnLeft)
         }
+    }
+
+    /// The wing's rings; with room for one only (a Pomodoro's countdown takes the rest), the agent at work's.
+    private var wingRings: [NotchRing] {
+        let rings = usage.notchRings(lead: settings.ringLead)
+        guard pomodoro.isActive, sessions.headline != .idle else { return rings }
+        return rings.filter { $0.agent == sessions.headlineSource } + rings.filter { $0.agent != sessions.headlineSource }
     }
 
     // MARK: Roaming
@@ -936,8 +955,12 @@ enum Elapsed {
     }
 }
 
-/// Under the pill while hovering: the active sessions, the one that needs you first at the top; the 5h pace underneath.
+/// Under the pill while hovering: the active sessions, the one that needs you first at the top; then each agent's limits
+/// with their resets, and the 5h pace.
 private struct ActiveSessionsCard: View {
+    let usage: UsageModel
+    /// The window the notch's rings lead with (Settings).
+    let lead: RingLead
     let sessions: SessionStore
     /// The 5-hour window's pace (`UsageModel.pace`), as the card's last line; nil = not enough readings yet.
     var pace: PaceForecast? = nil
@@ -948,11 +971,12 @@ private struct ActiveSessionsCard: View {
 
     var body: some View {
         let list = Array(sessions.active.prefix(4))
+        let limits = AgentLimits.all(usage, lead: lead)
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 7) {
                 if pomodoro.isActive {
                     PomodoroHoverRow(store: pomodoro)
-                    if !list.isEmpty || pace != nil {
+                    if !list.isEmpty || !limits.isEmpty {
                         Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5)
                     }
                 }
@@ -964,10 +988,11 @@ private struct ActiveSessionsCard: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.white.opacity(0.45))
                 }
-                if let pace {
+                if !limits.isEmpty {
                     if !list.isEmpty { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5) }
-                    PaceLine(pace: pace)
+                    ForEach(limits) { AgentLimitsRow(limits: $0, signedOut: usage.needsSignIn, now: context.date) }
                 }
+                if let pace { PaceLine(pace: pace) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -1132,9 +1157,19 @@ private struct BurstBars: View {
             ZStack(alignment: .topLeading) {
                 ForEach(bars.indices, id: \.self) { index in
                     let bar = bars[index]
-                    QuotaBar(label: bar.label, percent: bar.percent.map { $0 * LaunchBurst.fill(t, index: index) }, font: font,
-                             alert: !bar.codex && signedOut, tint: bar.codex ? CodexLimits.tint : nil, animated: false)
-                        .position(x: bar.frame.midX, y: bar.frame.midY)
+                    let fill = LaunchBurst.fill(t, index: index)
+                    let alert = bar.agent == .claude && signedOut
+                    Group {
+                        if bar.ring {
+                            UsageRing(agent: bar.agent, percent: bar.percent.map { $0 * fill },
+                                      inner: bar.inner.map { UsageRing.Inner(percent: $0.percent.map { $0 * fill }) },
+                                      alert: alert, diameter: bar.frame.width, animated: false)
+                        } else {
+                            QuotaBar(label: bar.label, percent: bar.percent.map { $0 * fill }, font: font,
+                                     alert: alert, tint: bar.agent == .claude ? nil : bar.agent.tint, animated: false)
+                        }
+                    }
+                    .position(x: bar.frame.midX, y: bar.frame.midY)
                 }
             }
             .opacity(LaunchBurst.smooth5((t - 2.3) / 0.45) * (1 - LaunchBurst.smooth5((t - 6.05) / 0.35)))
@@ -1219,7 +1254,7 @@ private struct ExpandedContent: View {
                     .frame(height: ExpandedLayout.rowHeight, alignment: .leading)
             } else {
                 ForEach(Array(pairs.enumerated()), id: \.offset) { index, pair in
-                    QuotaPairRow(pair: pair, revealed: appeared, pace: usage.pace, readAt: usage.codexReadAt)
+                    QuotaPairRow(pair: pair, revealed: appeared, pace: { usage.forecast($0) }, readAt: usage.codexReadAt)
                         .reveal(appeared, 3 + index)
                 }
                 ForEach(Array(agGroups.enumerated()), id: \.element.id) { index, group in

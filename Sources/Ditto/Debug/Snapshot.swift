@@ -13,18 +13,19 @@ enum Snapshot {
         FontRegistry.registerBundledFonts()
         let settings = AppSettings()
         let demo = ProcessInfo.processInfo.environment["CLAWDIO_DEMO"] != nil
-        let savedLanguage = settings.language
         let savedAvatar = settings.avatar
         let savedSide = settings.clawdSide
         let savedAgents = settings.agents
         let savedNotchBar = settings.notchBar
+        let savedStyle = settings.limitStyle, savedLead = settings.ringLead
         defer {
             if demo {
-                settings.setLanguage(savedLanguage)
                 settings.setAvatar(savedAvatar)
                 settings.setClawdSide(savedSide)
                 settings.setAgents(savedAgents)
                 settings.setNotchBar(savedNotchBar)
+                settings.setLimitStyle(savedStyle)
+                settings.setRingLead(savedLead)
             }
         }
 
@@ -58,6 +59,8 @@ enum Snapshot {
             await sessions.poll()
         }
         print("sessions:", sessions.sessions.map { "\($0.title) [\($0.state)]" })
+        // CLAWDIO_LIMITS=bars|rings: how the limits are drawn.
+        if let style = ProcessInfo.processInfo.environment["CLAWDIO_LIMITS"].flatMap(LimitStyle.init(rawValue:)) { settings.setLimitStyle(style) }
         if let side = ProcessInfo.processInfo.environment["CLAWDIO_SIDE"].flatMap(ClawdSide.init(rawValue:)) { settings.setClawdSide(side) }
         switch ProcessInfo.processInfo.environment["CLAWDIO_BUBBLE"] {
         case "done": sessions.setDemoAnnouncement(Announcement(kind: .done, line: "Done: Permanent Claude mascot", detail: "Clawdio now pops up a speech bubble under the notch, pointing at Clawd."))
@@ -105,6 +108,7 @@ enum Snapshot {
         // (nom, mode, page, besoin forcé)
         let shots: [(String, NotchMode, PopupPage, AgentState?)] = demo ? [
             ("demo-collapsed", .collapsed, .stats, .waitingReply),
+            ("demo-hovered", .hovered, .stats, .waitingReply),
             ("demo-expanded", .expanded, .stats, .waitingReply),
             ("demo-history", .expanded, .history, .waitingReply),
         ] : [
@@ -127,7 +131,7 @@ enum Snapshot {
             let size = state.geometry.size(for: mode, rows: usage.rowCount)
             let content = NotchRootView(usage: usage, local: local, sessions: sessions, settings: settings, state: state)
                 // Room under the pill for the hover card / the speech bubble.
-                .frame(width: size.width + 40, height: size.height + (mode == .hovered ? 160 : ProcessInfo.processInfo.environment["CLAWDIO_BUBBLE"] != nil ? 80 : 20), alignment: .top)
+                .frame(width: size.width + 40, height: size.height + (mode == .hovered ? 230 : ProcessInfo.processInfo.environment["CLAWDIO_BUBBLE"] != nil ? 80 : 20), alignment: .top)
                 .background(demo ? Color(red: 0.094, green: 0.094, blue: 0.106) : Color(white: 0.4))
             let renderer = ImageRenderer(content: content)
             renderer.scale = 3
@@ -163,7 +167,11 @@ enum Snapshot {
         if demo { writeExtrasShot(settings: settings, sessions: sessions, usage: usage, to: outputDirectory) }
         writeAntigravityShot(local: local, sessions: sessions, settings: settings, geometry: snapshotGeometry, to: outputDirectory)
 
-        if demo { print("captures de démo écrites"); return }
+        if demo {
+            RingShots.write(settings: settings, geometry: snapshotGeometry, to: outputDirectory)
+            print("captures de démo écrites")
+            return
+        }
 
         writeSessionDots(usage: usage, local: local, settings: settings, geometry: snapshotGeometry, to: outputDirectory)
         // CLAWDIO_CODEX=1: Codex threads and limits (made up), with Claude's and alone (codex-*.png).
@@ -196,28 +204,6 @@ enum Snapshot {
         }
         sessions.forcedTool = nil
 
-        // Autres langues : le popup et les paramètres
-        for language in [AppLanguage.en, .de, .es] {
-            settings.setLanguage(language)
-            sessions.forcedHeadline = .waitingReply
-            for (suffix, page) in [("stats", PopupPage.stats), ("settings", PopupPage.settings)] {
-                state.setHovering(false)
-                state.setExpanded(true)
-                state.page = page
-                state.setHoveredDay(nil)
-                let size = state.geometry.size(for: .expanded, rows: usage.rowCount)
-                let content = NotchRootView(usage: usage, local: local, sessions: sessions, settings: settings, state: state)
-                    .frame(width: size.width + 40, height: size.height + (ProcessInfo.processInfo.environment["CLAWDIO_BUBBLE"] != nil ? 80 : 20), alignment: .top)
-                    .background(Color(white: 0.4))
-                let renderer = ImageRenderer(content: content)
-                renderer.scale = 2
-                if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
-                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: "\(outputDirectory)/lang-\(language.rawValue)-\(suffix).png"))
-                    print("écrit lang-\(language.rawValue)-\(suffix)")
-                }
-            }
-        }
         // Mise en page dans la fenêtre RÉELLE (528 × 450, taille fixe) : où se place la pastille ?
         do {
             settings.setPopupStyle(.black)
@@ -242,7 +228,6 @@ enum Snapshot {
         }
 
         // Style "Noir"
-        settings.setLanguage(.system)
         settings.setPopupStyle(.black)
         sessions.forcedHeadline = .working
         state.setHovering(false)
@@ -927,7 +912,7 @@ enum Snapshot {
         demoUsage.setDemo(UsageSnapshot(
             rows: [
                 UsageRow(id: "session", title: "Session", percent: 42, resetsAt: .now.addingTimeInterval(3 * 3600 + 12 * 60)),
-                UsageRow(id: "weekly", title: "Semaine", percent: 18, resetsAt: .now.addingTimeInterval(4 * 86400 + 5 * 3600)),
+                UsageRow(id: "weekly", title: "Weekly", percent: 18, resetsAt: .now.addingTimeInterval(4 * 86400 + 5 * 3600)),
                 UsageRow(id: "fable", title: "Fable", percent: 8, resetsAt: .now.addingTimeInterval(4 * 86400 + 5 * 3600)),
             ],
             plan: "team",

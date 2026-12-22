@@ -62,7 +62,12 @@ final class LineDeck {
 
     func line(for announcement: Announcement, character: AvatarCharacter) -> String? {
         if let hit = dealt[announcement.id], hit.character == character { return hit.line }
-        let (name, pool) = character.voice.pool(for: announcement.kind)
+        var (name, pool) = character.voice.pool(for: announcement.kind)
+        // Another limit than Claude's 5 hours: not the lines that name it (a deck of its own, so none is dealt from it).
+        if announcement.kind.isLimit, !announcement.fiveHour {
+            pool.removeAll { $0.contains("5h") }
+            name += ".other"
+        }
         var line: String?
         if !pool.isEmpty {
             let key = "\(character.rawValue)/\(name)"

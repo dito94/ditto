@@ -308,7 +308,7 @@ extension UsageSnapshot {
     /// From Claude Code's `rate_limit_event` (`unifiedWindows`: usage per window as a fraction, 0.23 = 23 %).
     init?(rateLimitInfo info: [String: Any], at date: Date = .now) {
         guard let windows = info["unifiedWindows"] as? [String: Any] else { return nil }
-        let rows: [UsageRow] = [("session", "Session", "five_hour"), ("weekly", "Semaine", "seven_day")].compactMap { id, title, key in
+        let rows: [UsageRow] = [("session", "Session", "five_hour"), ("weekly", "Weekly", "seven_day")].compactMap { id, title, key in
             guard let window = windows[key] as? [String: Any],
                   let value = (window["utilization"] as? NSNumber)?.doubleValue else { return nil }
             let resets = (window["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
