@@ -24,7 +24,7 @@
     <td align="center" width="50%">
       <strong>AI Limits &amp; Live Agents</strong><br><br>
       <img src="docs/screenshot.png" width="420" alt="Ditto AI limits and live agent status in the notch"><br>
-      <sub><b>Claude 5h/7d</b> &amp; <b>Gemini 5h/7d</b> usage rings (<code>% used</code>), resets on hover, pace forecasts, 80&nbsp;%/95&nbsp;% alerts, 30-day chart, and animated notch mascot.</sub>
+      <sub><b>Claude 5h/7d</b> &amp; <b>Gemini 5h/7d</b> usage rings (<code>% used</code>), resets on hover, click a task to open its app or terminal, pace forecasts, 80&nbsp;%/95&nbsp;% alerts, 30-day chart, and animated notch mascot.</sub>
     </td>
     <td align="center" width="50%">
       <strong>Promethee-Style Pomodoro Timer</strong><br><br>

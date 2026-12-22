@@ -7,6 +7,66 @@ import SwiftUI
 /// dots, a Pomodoro, signed out, old numbers, a limit used up, no reading). Debug uniquement.
 @MainActor
 enum RingShots {
+    /// The hover card on its way down (and, past 1, at its widest), under a stand-in for the notch.
+    private static var droplet: some View {
+        let steps: [CGFloat] = [0.12, 0.22, 0.32, 0.42, 0.5, 0.58, 0.68, 0.8, 1.04, 1]
+        return VStack(spacing: 8) {
+            ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(steps[(row * 5)..<(row * 5 + 5)], id: \.self) { step in
+                        VStack(spacing: 6) {
+                            UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12).fill(.black).frame(width: 320, height: 34)
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(0..<4, id: \.self) { _ in Capsule().fill(.white.opacity(0.6)).frame(height: 8) }
+                            }
+                            .padding(16)
+                            .frame(width: 290)
+                            .modifier(DropletModifier(progress: step, gap: 6))
+                        }
+                        .overlay(alignment: .bottomLeading) { Text(String(format: "%.2f", step)).font(.system(size: 9)).foregroundStyle(.white) }
+                        .padding(.bottom, 14)
+                        .frame(width: 340)
+                        .background(Color(white: 0.45))
+                        .clipped()
+                    }
+                }
+            }
+        }
+        .padding(8)
+    }
+
+    /// The panel's rows and the hover card's when limits run out before their reset, in both styles.
+    private static func runningOut(_ settings: AppSettings) -> some View {
+        let now = Date.now
+        let rows = [UsageRow(id: "session", title: "Session", percent: 86, resetsAt: now.addingTimeInterval(2 * 3600 + 700)),
+                    UsageRow(id: "weekly", title: "Weekly", percent: 78, resetsAt: now.addingTimeInterval(3 * 86400 + 11 * 3600))]
+        func pace(_ row: UsageRow) -> PaceForecast? {
+            PaceForecast.steady(percent: row.percent, resetsAt: row.resetsAt, minutes: row.id == "session" ? 300 : 10080)
+        }
+        let calm = [UsageRow(id: "session", title: "Session", percent: 12, resetsAt: now.addingTimeInterval(2 * 3600)),
+                    UsageRow(id: "weekly", title: "Weekly", percent: 31, resetsAt: now.addingTimeInterval(3 * 86400))]
+        return VStack(alignment: .leading, spacing: 14) {
+            ForEach(LimitStyle.allCases) { style in
+                VStack(spacing: 10) {
+                    QuotaPairRow(pair: rows, revealed: true, pace: pace)
+                    QuotaPairRow(pair: calm, revealed: true, pace: pace)
+                }
+                .frame(width: NotchGeometry.expandedWidth - 2 * ExpandedLayout.horizontalPadding)
+                .environment(\.limitStyle, style)
+            }
+            AgentLimitsRow(limits: AgentLimits(agent: .claude, ring: nil, windows: rows.map {
+                .init(id: $0.id, label: $0.id == "session" ? "5h" : "7d", percent: $0.percent, resetsAt: $0.resetsAt, pace: pace($0))
+            }), signedOut: false, now: now)
+                .frame(width: 266)
+            if let forecast = pace(rows[0]) { PaceLine(pace: forecast).frame(width: 266) }
+            Text(LimitAlert(level: .warning, percent: 86, resetsAt: rows[1].resetsAt, pace: pace(rows[1]), name: "Claude 7d").detail)
+                .font(.system(size: 10.5, weight: .medium, design: .rounded)).frame(width: 268, alignment: .leading).lineLimit(2)
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .background(.black)
+    }
+
     static func write(settings: AppSettings, geometry: NotchGeometry, to directory: String) {
         let savedAgents = settings.agents, savedSide = settings.clawdSide, savedStyle = settings.limitStyle, savedLead = settings.ringLead
         defer {
@@ -15,6 +75,8 @@ enum RingShots {
         }
         settings.setLimitStyle(.rings)
         save(levels, "rings", directory)
+        save(droplet, "droplet", directory)
+        save(runningOut(settings), "rings-running-out", directory)
         for side in ClawdSide.allCases {
             settings.setClawdSide(side)
             save(notches(settings: settings, geometry: geometry, directory: directory), "rings-notch-\(side.rawValue)", directory)

@@ -261,7 +261,7 @@ struct MetricToggle: View {
 }
 
 /// Compact 2-column row for Claude and Codex quota bars, matching `AntigravityGroupRow`'s half-width grid.
-/// A limit without a partner (Fable's) keeps its half, the same size as the others.
+/// A limit without a partner keeps its half, the same size as the others.
 struct QuotaPairRow: View {
     let pair: [UsageRow]
     let revealed: Bool
@@ -391,13 +391,13 @@ private struct LimitRowItem: View {
         if style == .rings { ringRow } else { barRow }
     }
 
-    /// The agent's logo in its ring (lighter arc: where the window ends up at this pace), the window, its reset under
-    /// it, the number at the end.
+    /// The agent's logo in its ring (lighter arc: where the window ends up at this pace); the window and its number on one
+    /// line, its reset and (when it runs out before) when it is full on the next. The same two lines for every limit.
     private var ringRow: some View {
         let percentInt = Int(percent.rounded())
         return HStack(spacing: 9) {
             UsageRing(agent: agent, percent: revealed ? percent : 0, projected: revealed ? pace?.atReset : nil, diameter: 30)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(name)
                         .font(.system(size: 12, weight: .semibold))
@@ -409,27 +409,28 @@ private struct LimitRowItem: View {
                             .foregroundStyle(.white.opacity(0.45))
                             .fixedSize()
                     }
+                    Spacer(minLength: 4)
+                    Text("\(percentInt)%")
+                        .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(UsageLevel(percent: percent).color)
+                        .contentTransition(.numericText())
+                        .animation(.smooth(duration: 0.45), value: percentInt)
+                        .fixedSize()
                 }
-                metaText(percentInt: percentInt, sentence: true)
+                timesLine(percentInt: percentInt)
             }
             .lineLimit(1)
-            Spacer(minLength: 4)
-            Text("\(percentInt)%")
-                .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(UsageLevel(percent: percent).color)
-                .contentTransition(.numericText())
-                .animation(.smooth(duration: 0.45), value: percentInt)
-                .fixedSize()
         }
         .frame(maxWidth: .infinity)
         .frame(height: ExpandedLayout.rowHeight)
     }
 
+    /// The window and its number, the bar, then the same line as the rings': its reset, and when it is full.
     private var barRow: some View {
         let level = UsageLevel(percent: percent)
         let percentInt = Int(percent.rounded())
 
-        return VStack(spacing: 6) {
+        return VStack(spacing: 2.5) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Circle()
                     .fill(accent)
@@ -448,7 +449,6 @@ private struct LimitRowItem: View {
                         .fixedSize()
                 }
                 Spacer(minLength: 4)
-                metaText(percentInt: percentInt)
                 Text("\(percentInt)%")
                     .font(.system(size: 12.5, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(level.color)
@@ -476,24 +476,35 @@ private struct LimitRowItem: View {
                 }
             }
             .frame(height: 4.5)
+            timesLine(percentInt: percentInt)
         }
         .frame(maxWidth: .infinity)
         .frame(height: ExpandedLayout.rowHeight)
     }
 
-    /// When it runs out at this pace, else when it resets, else how old the reading is. `sentence`: with room for a word
-    /// ("resets 3h 12m", "100% ~Fri 15:00").
+    /// "resets 3h 12m", and at the other end, in amber, "full ~Fri 3 PM" when it runs out before that at this pace.
+    private func timesLine(percentInt: Int) -> some View {
+        HStack(spacing: 4) {
+            metaText(percentInt: percentInt)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            if let fullAt = pace?.fullAt {
+                Text("full ~\(t.moment(fullAt))")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(UsageLevel.warning.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    /// When it resets, else how old the reading is.
     @ViewBuilder
-    private func metaText(percentInt: Int, sentence: Bool = false) -> some View {
-        if let pace, let fullAt = pace.fullAt {
-            Text((sentence ? "100% " : "") + "~\(t.moment(fullAt))")
-                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                .foregroundStyle(UsageLevel.warning.color)
-                .lineLimit(1)
-        } else if let resetsAt {
+    private func metaText(percentInt: Int) -> some View {
+        if let resetsAt {
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 let left = AntigravityGroupRow.compactRemaining(until: resetsAt, from: context.date)
-                Text(sentence ? t(.resetFmt, left) : left)
+                Text(t(.resetFmt, left))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.45))
                     .lineLimit(1)

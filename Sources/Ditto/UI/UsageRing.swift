@@ -254,7 +254,7 @@ struct RingWing: View {
 struct AgentLimits: Identifiable {
     struct Window: Identifiable {
         let id: String
-        /// "5h", "7d", or the model's name ("Fable").
+        /// "5h", "7d".
         let label: String
         let percent: Double
         let resetsAt: Date?
@@ -270,7 +270,7 @@ struct AgentLimits: Identifiable {
     /// Every agent followed that has a reading, Claude first; at most three windows each, what the card has room for.
     @MainActor
     static func all(_ usage: UsageModel, lead: RingLead) -> [AgentLimits] {
-        let rows = usage.rows + usage.antigravityNotchRows
+        let rows = usage.shownRows + usage.antigravityNotchRows
         let rings = usage.notchRings(lead: lead)
         return [AgentSource.claude, .codex, .antigravity].compactMap { agent in
             let windows = rows.filter { AgentSource(ofRow: $0.id) == agent }.prefix(3).map { row in
@@ -292,11 +292,13 @@ struct AgentLimits: Identifiable {
 }
 
 /// The hover card's line for an agent: its ring (its logo alone with the bars style), then each window's number over its
-/// reset, or over the time it runs out at this pace, in amber.
+/// reset and, in amber, the time it runs out at this pace when that comes first.
 struct AgentLimitsRow: View {
     let limits: AgentLimits
     let signedOut: Bool
     let now: Date
+    /// false: the rings are still empty (they fill as the card comes down).
+    var revealed = true
     @Environment(\.t) private var t
     @Environment(\.limitStyle) private var style
 
@@ -304,34 +306,38 @@ struct AgentLimitsRow: View {
         let alert = limits.agent == .claude && signedOut
         HStack(spacing: 10) {
             if style == .rings {
-                UsageRing(agent: limits.agent, percent: limits.ring?.main.percent, inner: limits.ring?.inner, alert: alert, diameter: 28)
+                UsageRing(agent: limits.agent, percent: limits.ring?.main.percent.map { revealed ? $0 : 0 },
+                          inner: limits.ring?.inner.map { .init(percent: $0.percent.map { revealed ? $0 : 0 }) }, alert: alert, diameter: 28)
             } else {
                 AgentGlyph(agent: limits.agent)
                     .fill(alert ? Color.orange : limits.agent.logoTint, style: FillStyle(eoFill: true))
                     .frame(width: 14, height: 14)
             }
-            ForEach(limits.windows) { window in
+            // (One running out has a line more: the others keep their place at the top.)
+            HStack(alignment: .top, spacing: 10) { ForEach(limits.windows) { window in
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(window.label).foregroundStyle(.white.opacity(0.5))
                         Text("\(Int(window.percent.rounded()))%").foregroundStyle(UsageLevel(percent: window.percent).color)
                     }
                     .font(.system(size: 11.5, weight: .semibold))
-                    detail(window)
+                    reset(window)
                         .font(.system(size: 9.5))
+                    if let full = window.pace?.fullAt {
+                        Text("full ~\(t.moment(full, now: now))")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(UsageLevel.warning.color)
+                    }
                 }
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            } }
         }
     }
 
-    private func detail(_ window: AgentLimits.Window) -> Text {
-        if let full = window.pace?.fullAt {
-            return Text("100% ~\(t.moment(full, now: now))").foregroundStyle(UsageLevel.warning.color)
-        }
+    private func reset(_ window: AgentLimits.Window) -> Text {
         if let end = window.resetsAt, end > now {
             return Text(t(.resetFmt, AntigravityGroupRow.compactRemaining(until: end, from: now))).foregroundStyle(.white.opacity(0.45))
         }

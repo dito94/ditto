@@ -16,9 +16,11 @@ struct LiveStatusFiles {
         let waitingFor: String?
         /// When the status last changed (`statusUpdatedAt`).
         let since: Date?
+        /// The process, and the Claude app's id for the session when it runs there.
+        var host: SessionHost?
     }
 
-    /// The fields read; the file has more (cwd, name, version, entrypoint…).
+    /// The fields read; the file has more (cwd, name, version…).
     private struct File: Decodable {
         let pid: Int32
         let sessionId: String?
@@ -33,6 +35,9 @@ struct LiveStatusFiles {
         let spare: Bool?
         /// Parked by a background job: no longer the one holding the conversation.
         let parkedJobId: String?
+        /// "cli", "claude-desktop" (the Claude app's Code tab), "claude-vscode"…, and the Claude app's own id for it.
+        let entrypoint: String?
+        let hostSessionId: String?
     }
 
     private let folders = ClaudePaths.statusFolders
@@ -68,7 +73,8 @@ struct LiveStatusFiles {
                       let status = file.status.flatMap({ $0 == "shell" ? .idle : LiveStatus(rawValue: $0) }),
                       file.spare != true, file.parkedJobId == nil, Self.isRunning(file) else { continue }
                 let record = Record(status: status, waitingFor: status == .waiting ? file.waitingFor : nil,
-                                    since: file.statusUpdatedAt.map { Date(timeIntervalSince1970: $0 / 1000) })
+                                    since: file.statusUpdatedAt.map { Date(timeIntervalSince1970: $0 / 1000) },
+                                    host: SessionHost(pid: pid, appSession: file.entrypoint == "claude-desktop" ? file.hostSessionId : nil))
                 if let other = records[id], !Self.outranks(record, other) { continue }
                 records[id] = record
             }

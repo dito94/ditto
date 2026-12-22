@@ -11,6 +11,7 @@ struct NotchRootView: View {
     /// Progression du lavis coloré du hero : toujours 0. Le liseré / dégradé d'ouverture du popup a été retiré : le
     /// halo n'existe plus que sur le notch.
     private let glow = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Opacités du fond noir et du verre : animées par `withAnimation` (états séparés) et NON par un `.animation`
     /// posé sur la forme. Un `.animation(..., value: mode)` collé sur la forme s'appliquait aussi à sa GÉOMÉTRIE :
     /// le noir grandissait avec l'easeInOut retardé de son fondu, pas avec le ressort du masque → contenu qui
@@ -226,6 +227,42 @@ struct NotchRootView: View {
             .offset(x: shakeX)
     }
 
+    /// A click on a task: up comes where it runs, and the notch gets out of the way. One that runs nowhere any more opens
+    /// here instead, to read.
+    private func open(_ session: AgentSession) {
+        if SessionOpener.open(session) {
+            state.setHovering(false)
+            state.setExpanded(false)
+        } else {
+            withAnimation(.snappy(duration: 0.3)) { state.page = .thread(session.id) }
+            state.setExpanded(true)
+        }
+    }
+
+    /// Not while a bubble is up (it hangs in the same place): the bubble wins, the list comes back after. The limits are
+    /// always on it, so it shows with nothing active too.
+    private var showsHoverCard: Bool {
+        guard mode == .hovered, sessions.announcement == nil else { return false }
+        return !sessions.active.isEmpty || !usage.rows.isEmpty || !usage.antigravityGroups.isEmpty || pomodoro.isActive
+    }
+
+    private var hoverCard: some View {
+        ZStack {
+            if showsHoverCard {
+                ActiveSessionsCard(usage: usage, lead: settings.ringLead, sessions: sessions, pace: usage.pace, clock: settings.taskTimer, pomodoro: pomodoro)
+                    .contentShape(Rectangle())
+                    .onTapGesture { state.setExpanded(true) } // clear of its tasks: like the pill
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { state.hoverCard = $0 }
+                    .onDisappear { state.hoverCard = nil }
+                    // (Reduce Motion: only fades, so its background is always there.)
+                    .modifier(DropletModifier(progress: 1, gap: NotchGeometry.hoverCardGap), when: reduceMotion)
+                    .transition(.droplet(gap: NotchGeometry.hoverCardGap, calm: reduceMotion))
+            }
+        }
+        .padding(.top, state.geometry.notchSize.height + state.geometry.hoverGrow.height + NotchGeometry.hoverCardGap)
+        .animation(.droplet(falling: showsHoverCard, calm: reduceMotion), value: showsHoverCard)
+    }
+
     var body: some View {
         let _ = Probe.count("view.root")
         animatedLayers
@@ -247,20 +284,8 @@ struct NotchRootView: View {
                 .allowsHitTesting(false)
             }
             // Hovering: every active session, most urgent first, hanging under the pill.
-            .overlay(alignment: .top) {
-                ZStack {
-                    // Not while a bubble is up (it hangs in the same place): the bubble wins, the list comes back after.
-                    // The limits are always on it, so it shows with nothing active too.
-                    if mode == .hovered, sessions.announcement == nil, !sessions.active.isEmpty || !usage.rows.isEmpty || !usage.antigravityGroups.isEmpty || pomodoro.isActive {
-                        ActiveSessionsCard(usage: usage, lead: settings.ringLead, sessions: sessions, pace: usage.pace, clock: settings.taskTimer, pomodoro: pomodoro)
-                            .transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity))
-                    }
-                }
-                .padding(.top, state.geometry.notchSize.height + state.geometry.hoverGrow.height + 6)
-                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: mode == .hovered)
-                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: sessions.announcement == nil)
-                .allowsHitTesting(false)
-            }
+            .overlay(alignment: .top) { hoverCard }
+            .environment(\.openSession, open)
             .onChange(of: mode) { _, new in if new == .expanded { sessions.dismissAnnouncement() } }
             .onAppear { state.geometry.hoverGrow = settings.hoverStyle.grow }
             .onChange(of: settings.hoverStyle) { _, style in state.geometry.hoverGrow = style.grow }
@@ -968,6 +993,9 @@ private struct ActiveSessionsCard: View {
     var clock = true
     var pomodoro: PomodoroStore = .shared
     @Environment(\.t) private var t
+    @Environment(\.openSession) private var open
+    /// The card is coming down: its rings fill.
+    @State private var revealed = Reveal.instant
 
     var body: some View {
         let list = Array(sessions.active.prefix(4))
@@ -982,6 +1010,9 @@ private struct ActiveSessionsCard: View {
                 }
                 ForEach(list) { session in
                     row(session, now: context.date)
+                        .contentShape(Rectangle())
+                        .onTapGesture { open(session) }
+                        .help(t(.openHelp))
                 }
                 if sessions.active.count > list.count {
                     Text("+\(sessions.active.count - list.count) more")
@@ -990,16 +1021,19 @@ private struct ActiveSessionsCard: View {
                 }
                 if !limits.isEmpty {
                     if !list.isEmpty { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5) }
-                    ForEach(limits) { AgentLimitsRow(limits: $0, signedOut: usage.needsSignIn, now: context.date) }
+                    ForEach(limits) { AgentLimitsRow(limits: $0, signedOut: usage.needsSignIn, now: context.date, revealed: revealed) }
                 }
                 if let pace { PaceLine(pace: pace) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(width: 290, alignment: .leading)
-            .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        }
+        // (Its background is the drop it comes down as: `DropletModifier`.)
+        .task {
+            guard !revealed else { return }
+            try? await Task.sleep(for: .milliseconds(180))
+            revealed = true
         }
     }
 
@@ -1023,6 +1057,11 @@ private struct ActiveSessionsCard: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(color(session.state))
+            if SessionOpener.canOpen(session) {
+                Image(systemName: "arrow.up.forward")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
         }
     }
 
@@ -1439,6 +1478,7 @@ private struct HeroView: View {
     let active: Bool
     @Environment(\.t) private var t
     @Environment(\.avatarCharacter) private var character
+    @Environment(\.openSession) private var open
 
     /// Taille de l'avatar dans le popup (×2) : 32 × 32 pt.
     private var avatarWidth: CGFloat { AvatarView.units * 2 }
@@ -1497,10 +1537,16 @@ private struct HeroView: View {
                 Color(red: 1.0, green: 0.65, blue: 0.30)
             )
         }
-        return Text(text)
+        let target = need == .idle ? nil : session.flatMap { SessionOpener.canOpen($0) ? $0 : nil }
+        return HStack(spacing: 4) {
+            Text(text).lineLimit(1)
+            if target != nil { Image(systemName: "arrow.up.forward").font(.system(size: 8.5, weight: .bold)).opacity(0.7) }
+        }
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(color)
-            .lineLimit(1)
+            .contentShape(Rectangle())
+            .onTapGesture { if let target { open(target) } }
+            .help(target == nil ? "" : t(.openHelp))
             .padding(.horizontal, 14)
             .animation(.easeOut(duration: 0.25), value: text)
     }

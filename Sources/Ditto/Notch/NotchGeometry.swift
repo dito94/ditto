@@ -76,6 +76,15 @@ struct NotchGeometry {
         CGSize(width: collapsedSize.width + hoverGrow.width, height: collapsedSize.height + hoverGrow.height)
     }
 
+    /// From the hovered pill's bottom edge to the hover card.
+    static let hoverCardGap: CGFloat = 6
+
+    /// Where the hover card hangs, on screen, up to the pill (no gap for the pointer to fall through).
+    func hoverCardFrame(size: CGSize?) -> CGRect {
+        guard let size else { return .null }
+        return frame(for: CGSize(width: size.width, height: notchSize.height + hoverGrow.height + Self.hoverCardGap + size.height))
+    }
+
     func expandedSize(rows: Int) -> CGSize {
         CGSize(width: Self.expandedWidth, height: ExpandedLayout.height(notchHeight: notchSize.height, rows: rows))
     }

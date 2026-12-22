@@ -701,8 +701,13 @@ import Foundation
         out.check("forecast: Claude's week uses its 7 days", usage.forecast(UsageRow(id: "weekly", title: "", percent: 30, resetsAt: now.addingTimeInterval(3.5 * 86400)), now: now)?.atReset == 60)
         usage.setAgents(all)
         usage.setDemo(UsageSnapshot(rows: [session, weekly, fable], plan: nil, fetchedAt: now))
-        out.check("hover card: Claude's 5h, 7d and Fable, then Gemini's", AgentLimits.all(usage, lead: .short).map { $0.windows.map(\.label).joined(separator: " ") } == ["5h 7d Fable", "5h 7d"],
+        out.check("hover card: Claude's 5h and 7d, then Gemini's; no Fable", AgentLimits.all(usage, lead: .short).map { $0.windows.map(\.label).joined(separator: " ") } == ["5h 7d", "5h 7d"],
                   "\(AgentLimits.all(usage, lead: .short).map { $0.windows.map(\.label) })")
+        out.check("panel: Claude's two limits on one row, Fable only read", usage.quotaPairs.first?.map(\.id) == ["session", "weekly"]
+                  && !usage.quotaPairs.joined().contains { $0.id == "fable" } && usage.rows.contains { $0.id == "fable" })
+        let alert = LimitAlert(level: .warning, percent: 82, resetsAt: now.addingTimeInterval(7200), pace: PaceForecast(perHour: 20, fullAt: now.addingTimeInterval(3600), atReset: 100, resetsAt: now.addingTimeInterval(7200)))
+        out.check("an alert says when it is full and when it resets", alert.detail.contains(" · full ~") && alert.detail.contains(" · resets "), alert.detail)
+        out.check("the pace line too", alert.pace?.sentence { _ in "T" } == "Full ~T at this pace · resets T")
     }
 
     private static func asks(_ out: inout Report) {

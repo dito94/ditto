@@ -67,6 +67,10 @@ final class NotchState {
         if gaze != self.gaze { self.gaze = gaze }
     }
 
+    /// The hover card's size while it hangs under the pill (nil: none up): the pointer can go down to it and click a
+    /// task. Read by the controller on mouse moves, never by a view.
+    @ObservationIgnored var hoverCard: CGSize?
+
     func setHovering(_ hovering: Bool) {
         guard hovering != isHovering else { return }
         // (Measuring: someone using the notch during a run shows up in `Probe`'s lines.)

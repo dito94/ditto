@@ -265,7 +265,8 @@ actor SessionScanner {
                 verdict: summary.verdict,
                 liveStatus: exact?.status,
                 waitingFor: exact?.waitingFor,
-                statusSince: exact?.since
+                statusSince: exact?.since,
+                host: exact?.host
             ))
         }
 

@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The 5-hour pace as one line of the hover card: amber "At this pace: 100% ~15:40" when the window runs out before its
-/// reset, with the pace itself on the right; otherwise a dimmed "At this pace it lasts · ~64% by 17:00", which needs
-/// the whole width (with a 12-hour clock it would be cut short beside the pace).
+/// The 5-hour pace as one line of the hover card: amber "Full ~15:40 at this pace · resets 17:00" when the window runs
+/// out before its reset, otherwise a dimmed "At this pace it lasts · ~64% by 17:00". Either takes the whole width.
 struct PaceLine: View {
     let pace: PaceForecast
     @Environment(\.t) private var t
@@ -15,13 +14,8 @@ struct PaceLine: View {
             Text(pace.sentence(t.time))
                 .font(.system(size: 11, weight: .medium))
                 .truncationMode(.tail)
-            Spacer(minLength: 6)
-            if pace.runsOut, pace.perHour >= 1 {
-                Text("+\(Int(pace.perHour.rounded()))%/h")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.45))
-            }
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 0)
         }
         .foregroundStyle(pace.runsOut ? UsageLevel.warning.color : .white.opacity(0.6))
         .lineLimit(1)

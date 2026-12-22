@@ -42,7 +42,7 @@ enum DemoData {
     }
 
     /// 30 jours de coûts plausibles, répartis sur trois modèles.
-    private static func stats() -> UsageStats {
+    static func stats() -> UsageStats {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         let families = [("Sonnet 5", "sonnet", 0.55), ("Opus 5", "opus", 0.3), ("Fable 5.1", "fable", 0.15)]

@@ -62,6 +62,7 @@ struct HistoryPage: View {
 private struct SessionRow: View {
     let session: AgentSession
     @Environment(\.t) private var t
+    @Environment(\.openSession) private var open
 
     var body: some View {
         let recent = session.isRecent
@@ -90,6 +91,12 @@ private struct SessionRow: View {
                 }
             }
             Spacer(minLength: 0)
+            // The row opens it here, to read; this opens it where it runs.
+            if SessionOpener.canOpen(session) {
+                Button { open(session) } label: { OpenLabel() }
+                    .buttonStyle(.plain)
+                    .help(t(.openHelp))
+            }
             Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(.white.opacity(0.3))
@@ -106,6 +113,7 @@ struct ThreadPage: View {
     let store: SessionStore
     let sessionID: String
     @Environment(\.t) private var t
+    @Environment(\.openSession) private var open
 
     private var session: AgentSession? { store.sessions.first { $0.id == sessionID } }
 
@@ -116,6 +124,12 @@ struct ThreadPage: View {
                     StateGlyph(state: session.state, isRecent: session.isRecent)
                     Text(session.title.isEmpty ? t(.untitled) : session.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     Text("· \(session.project)").font(.system(size: 10)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
+                    Spacer(minLength: 6)
+                    if SessionOpener.canOpen(session) {
+                        Button { open(session) } label: { OpenLabel() }
+                            .buttonStyle(.plain)
+                            .help(t(.openHelp))
+                    }
                 }
             }
             .frame(height: 20)
@@ -173,6 +187,38 @@ struct ScrollIfLive<Content: View>: View {
     }
 }
 
+
+// MARK: - Opening a conversation where it runs
+
+/// "Open ↗", as a small capsule.
+struct OpenLabel: View {
+    @Environment(\.t) private var t
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(t(.open))
+            Image(systemName: "arrow.up.forward").font(.system(size: 8, weight: .bold))
+        }
+        .font(.system(size: 10, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 8)
+        .frame(height: 20)
+        .background(.white.opacity(0.12), in: Capsule())
+        .contentShape(Capsule())
+    }
+}
+
+private struct OpenSessionKey: EnvironmentKey {
+    static let defaultValue: @MainActor (AgentSession) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    /// A click on a task (`NotchRootView.open`).
+    var openSession: @MainActor (AgentSession) -> Void {
+        get { self[OpenSessionKey.self] }
+        set { self[OpenSessionKey.self] = newValue }
+    }
+}
 
 // MARK: - Which agents are followed, for views that word things after it
 

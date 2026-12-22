@@ -570,7 +570,7 @@ final class SessionStore {
             if !codex.limits.isEmpty { onCodexLimits?(codex.limits) }
         }
         if agents.antigravity { found += await Probe.time("scan.antigravity") { await antigravityScanner.scan() } }
-        found = Self.distinct(found)
+        found = appSessions.apply(to: Self.distinct(found))
         // Several agents, or cloud sessions beside the local ones: one list, most recently active first (each scanner's
         // own order).
         if agents.count > 1 || found.contains(where: { $0.id.hasPrefix("cloud-") }) { found.sort { $0.lastActivity > $1.lastActivity } }
@@ -591,6 +591,8 @@ final class SessionStore {
     }
 
     @ObservationIgnored private var lastLoggedHeadline = ""
+    /// Which conversations have run in the Claude app, to open them there later.
+    @ObservationIgnored private var appSessions = AppSessionLog()
 
     /// Each session once, its most recently active copy: a transcript copied or moved to another project folder is there
     /// twice under one id, and everything after this goes by id.
@@ -617,7 +619,7 @@ final class SessionStore {
                 || x.pendingTool != y.pendingTool || x.turnStart != y.turnStart || x.taskStart != y.taskStart
                 || x.runningAgents != y.runningAgents || x.waitingOnAgents != y.waitingOnAgents
                 || x.liveStatus != y.liveStatus || x.waitingFor != y.waitingFor || x.statusSince != y.statusSince
-                || x.verdict != y.verdict || x.source != y.source
+                || x.verdict != y.verdict || x.source != y.source || x.host != y.host
                 || abs(x.lastActivity.timeIntervalSince(y.lastActivity)) > 30 { return true }
         }
         return false

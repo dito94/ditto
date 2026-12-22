@@ -190,12 +190,15 @@ final class NotchController {
         var area = geometry.frame(for: size)
         area.size.width -= NotchGeometry.mascotInset
         if settings.clawdSide == .left { area.origin.x += NotchGeometry.mascotInset }
-        let inside = area.contains(NSEvent.mouseLocation)
+        let mouse = NSEvent.mouseLocation
+        let onPill = area.contains(mouse)
+        // Once up, the hover card holds the hover too, gap included: its tasks can be clicked.
+        let inside = onPill || (state.isHovering && geometry.hoverCardFrame(size: state.hoverCard).contains(mouse))
         // La fenêtre est immense et transparente : elle ne doit intercepter les clics que sur la pastille elle-même.
         // Only when it changes: this runs on every mouse move anywhere on screen, and each set talks to the window server.
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
         hoverChanged(inside)
-        updateGaze(hovering: inside)
+        updateGaze(hovering: onPill)
     }
 
     /// Hovering the pill: where the pointer is, seen from the mascot at its spot (its eyes follow it). Quantised to
@@ -219,8 +222,8 @@ final class NotchController {
         if inside {
             // Réaction immédiate à l'entrée : c'est ce qui rend le hover "vivant".
             state.setHovering(true)
-            // Préconstruit le popup (invisible) pendant que la main va vers le clic. Léger délai : la
-            // construction bloque le thread principal ~100 ms, autant ne pas la faire au premier pixel.
+            // Builds the popup (invisible) while the hand goes for the click, so that it opens at once. A little after
+            // the first pixel; it costs the hover card's fall a late frame at most (`--open-selftest` measures it).
             warmTask?.cancel()
             warmTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(60))

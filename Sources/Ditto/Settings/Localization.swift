@@ -4,7 +4,7 @@ import SwiftUI
 /// The interface's words, by key (`Strings`). Ditto speaks English only.
 enum L10n: String, CaseIterable {
     // Général
-    case quit, history, back, loading, soundHelp
+    case quit, history, back, loading, soundHelp, open, openHelp
     // Paramètres
     case fontTitle, soundToggle, launchToggle, launchError
     case popupStyle, styleGlass, styleBlack
@@ -101,7 +101,7 @@ struct Strings {
         .shelfTV: "TV", .shelfGames: "Games",
         .hoverStyle: "Notch hover", .hoverOff: "Still", .hoverSubtle: "Subtle", .hoverBouncy: "Bouncy",
         .popupStyle: "Popup background", .styleGlass: "Glass", .styleBlack: "Black",
-        .quit: "Quit", .history: "History", .back: "Back", .loading: "Loading…",
+        .quit: "Quit", .history: "History", .back: "Back", .loading: "Loading…", .open: "Open", .openHelp: "Open it where it runs",
         .soundHelp: "Mute sounds and mascot bubbles",
         .fontTitle: "Time font", .soundToggle: "Agent notification sound",
         .launchToggle: "Launch Ditto at login", .launchError: "Couldn't change launch at login",

@@ -41,15 +41,15 @@ struct PaceForecast: Equatable {
 
     var runsOut: Bool { fullAt != nil }
 
-    /// "At this pace: 100% ~15:40", or "At this pace it lasts · ~64% by 17:00" (hover card).
+    /// "Full ~15:40 at this pace · resets 17:00", or "At this pace it lasts · ~64% by 17:00" (hover card).
     func sentence(_ time: (Date) -> String) -> String {
-        if let fullAt { return "At this pace: 100% ~\(time(fullAt))" }
+        if let fullAt { return "Full ~\(time(fullAt)) at this pace · resets \(time(resetsAt))" }
         return "At this pace it lasts · ~\(Int(atReset))% by \(time(resetsAt))"
     }
 
-    /// The panel's 5h row: "· 100% ~15:40 at this pace" / "· lasts at this pace".
+    /// The panel's tooltips: "full ~15:40 at this pace" / "lasts at this pace".
     func short(_ time: (Date) -> String) -> String {
-        fullAt.map { "· 100% ~\(time($0)) at this pace" } ?? "· lasts at this pace"
+        fullAt.map { "full ~\(time($0)) at this pace" } ?? "lasts at this pace"
     }
 }
 
@@ -93,14 +93,14 @@ struct LimitAlert {
         level == .critical ? "Almost out of the \(name) limit!" : "Heads up: the \(name) limit is filling up!"
     }
 
-    /// Second line: where the window stands, and when it runs out at this pace (else when it resets).
+    /// Second line: where the window stands, when it runs out at this pace, and when it resets.
     var detail: String {
         // Same clock as the rest of the notch.
         let clock = { (date: Date) in Strings.moment(date) }
         if percent >= 100 { return "\(name) limit reached" + (resetsAt.map { " · resets \(clock($0))" } ?? "") }
         let used = "\(name) limit at \(Int(percent.rounded()))%"
-        if let full = pace?.fullAt { return "\(used) · at this pace 100% ~\(clock(full))" }
-        return used + (resetsAt.map { " · resets \(clock($0))" } ?? "")
+        let reset = resetsAt.map { " · resets \(clock($0))" } ?? ""
+        return used + (pace?.fullAt.map { " · full ~\(clock($0))" } ?? "") + reset
     }
 }
 

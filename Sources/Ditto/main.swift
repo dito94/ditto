@@ -260,6 +260,25 @@ MainActor.assumeIsolated {
         app.run()
     }
 
+    // `Ditto --open-selftest`: a click on a task opens where it runs (nothing is really opened; a small window shows for
+    // ~10 s at the bottom left of the screen to be clicked).
+    if CommandLine.arguments.contains("--open-selftest") {
+        Task { let (lines, passed) = await OpenSelftest.run(); lines.forEach { print($0) }; exit(passed ? 0 : 1) }
+        app.run()
+    }
+
+    // `Ditto --open-task <session id>`: what a click on that task does, for real.
+    if let flag = CommandLine.arguments.firstIndex(of: "--open-task"), flag + 1 < CommandLine.arguments.count {
+        var files = LiveStatusFiles()
+        let id = CommandLine.arguments[flag + 1]
+        guard let host = files.read()[id]?.host else { print("not running here"); exit(1) }
+        var session = AgentSession(id: id, url: URL(fileURLWithPath: "/"), title: "", project: "", lastActivity: .now, state: .idle, pendingTool: nil, snippet: "")
+        session.host = host
+        print(SessionOpener.place(of: session).map { "\($0)" } ?? "nowhere", SessionOpener.open(session) ? "→ asked" : "→ not opened")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }
+        app.run()
+    }
+
     // `Clawdio --make-icon <dir>`: the app icon drawn from the vector Clawd, as an iconset + preview (scripts/make-icon.sh).
     if let flag = CommandLine.arguments.firstIndex(of: "--make-icon"), flag + 1 < CommandLine.arguments.count {
         exit(IconMaker.run(outputDirectory: CommandLine.arguments[flag + 1]) ? 0 : 1)

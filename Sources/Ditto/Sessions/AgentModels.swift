@@ -116,6 +116,8 @@ struct AgentSession: Identifiable, Equatable {
     var statusSince: Date? = nil
     /// Which agent runs it: Claude Code (`SessionScanner`) or Codex (`CodexScanner`).
     var source: AgentSource = .claude
+    /// Where it runs, for a click to bring it up (`SessionOpener`); nil when not known.
+    var host: SessionHost? = nil
 
     /// Since when it has been waiting on you: Claude Code's own stamp when it says so, else the conversation's last write.
     var askedAt: Date { (liveStatus == .waiting ? statusSince : nil) ?? ownActivity ?? lastActivity }

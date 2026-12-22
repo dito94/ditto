@@ -267,8 +267,14 @@ final class UsageModel {
     /// The panel's limit rows: Claude's, then Codex's.
     var rows: [UsageRow] { claudeRows + codexRows }
 
+    /// The ones on show, in the panel and on the hover card: all but Fable's own weekly limit, which has no partner and
+    /// left the grid uneven. It is still read, and still announced at 80 % and 95 %.
+    var shownRows: [UsageRow] { rows.filter { $0.id != "fable" } }
+
     /// Claude's and Codex's rows grouped in pairs of 2 (without mixing Claude and Codex on the same row).
-    var quotaPairs: [[UsageRow]] { Self.chunked(claudeRows, size: 2) + Self.chunked(codexRows, size: 2) }
+    var quotaPairs: [[UsageRow]] {
+        Self.chunked(shownRows.filter { !CodexLimits.isCodex(rowID: $0.id) }, size: 2) + Self.chunked(codexRows, size: 2)
+    }
 
     private static func chunked<T>(_ items: [T], size: Int) -> [[T]] {
         stride(from: 0, to: items.count, by: size).map { Array(items[$0..<min($0 + size, items.count)]) }
