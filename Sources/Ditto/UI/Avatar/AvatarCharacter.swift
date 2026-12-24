@@ -31,8 +31,6 @@ enum AvatarCharacter: String, CaseIterable, Identifiable {
     case metaMuse   // Jolly — the mascot of Meta's agent Muse (2026)
     case rocky      // Rocky the Eridian — Project Hail Mary (the old pixel Rockys left no saved value to migrate)
 
-    case quiver     // Quiver — the app's own: a timid whippet in a big jumper
-
     var id: String { rawValue }
 
     /// Nom propre : identique dans toutes les langues.
@@ -63,7 +61,6 @@ enum AvatarCharacter: String, CaseIterable, Identifiable {
         case .grok: "Grok Bot"
         case .metaMuse: "Meta Muse"
         case .rocky: "Rocky"
-        case .quiver: "Quiver"
         }
     }
 }
@@ -73,7 +70,7 @@ extension AvatarCharacter {
     var group: MascotGroup {
         switch self {
         case .clawd, .clippy, .grok, .metaMuse: .ai
-        case .happyMac, .clarus, .quiver: .desktop
+        case .happyMac, .clarus: .desktop
         case .wallE, .r2d2, .c3po, .johnny5, .tars, .hal, .rocky, .soot: .movies
         // Marvin made room for Rocky: the Guide was a TV series too (BBC, 1981).
         case .bender, .k9, .dalek, .maxHeadroom, .marvin: .tv

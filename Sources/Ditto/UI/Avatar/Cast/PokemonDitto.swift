@@ -1171,11 +1171,6 @@ private struct DittoDisguise {
         case .rocky:
             // Faceless (he hears the world): the face goes high on the front of his shell, clear of its crack.
             d.faces = [DittoFaceSpot(8.1, 7.2, spread: 2.5, dot: 0.85, mouth: 8.35, width: 1.7)]
-        case .quiver:
-            // His big eyes and nose covered in coat and cream: two dots either side of the blaze, the smile on the muzzle.
-            d.patches = [.oval(6.6, 4.4, 2.4, 3.3, .flat(0x8CA3C2)), .oval(9.4, 4.4, 2.4, 3.3, .flat(0x8CA3C2)),
-                         .oval(8, 6.9, 2.6, 2.0, .flat(0xF7ECD9))]
-            d.faces = [DittoFaceSpot(8, 4.75, spread: 2.8, dot: 0.9, mouth: 6.7, width: 1.6)]
         case .pokemonDitto:
             break
         }

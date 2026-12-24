@@ -719,7 +719,6 @@ struct MascotStyle {
         case .grok: signatureWeight = 18; signatureDuration = 0.8; forms = GrokFigure.shapes; formHold = 1.6       // morphs into another shape
         case .metaMuse: signatureWeight = 18; signatureDuration = 0.8; forms = MetaMuseFigure.outfits; formHold = 2.2 // a change of outfit
         case .rocky: hops = false; signatureWeight = 22; signatureDuration = 1.4   // "Fist my bump" (a stone doesn't hop; his legs bounce)
-        case .quiver: signatureWeight = 24; signatureDuration = 1.8                // collar up, a peek over it
         default: break
         }
     }
@@ -887,7 +886,6 @@ struct CastFigure: View {
         case .grok: GrokFigure(s: scene)
         case .metaMuse: MetaMuseFigure(s: scene)
         case .rocky: RockyFigure(s: scene)
-        case .quiver: QuiverFigure(s: scene)
         case .clawd: ClawdFigure(pose: ClawdPose(), unit: scene.unit)
         case .clippy: ClippyFigure(pose: ClippyPose(), unit: scene.unit)
         }

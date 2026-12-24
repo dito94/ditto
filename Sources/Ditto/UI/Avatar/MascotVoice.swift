@@ -111,7 +111,6 @@ extension AvatarCharacter {
         case .grok: .grok // Cast/Grok.swift
         case .metaMuse: .metaMuse // Cast/MetaMuse.swift
         case .rocky: .rocky // Cast/Rocky.swift
-        case .quiver: .quiver // Cast/Quiver.swift
         case .clawd:
             MascotVoice(
                 start: ["On it!", "Rolling up my claws!", "Let's build something!", "Ooh, a new task!", "Claws ready. Let's go!",
