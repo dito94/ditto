@@ -73,11 +73,13 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift build
 .build/debug/Ditto --pomodoro-selftest
 .build/debug/Ditto --antigravity-selftest
 .build/debug/Ditto --updater-selftest
+.build/debug/Ditto --qa-selftest      # draws the notch, card and panel in 180 situations and reads them back
+.build/debug/Ditto --stress-selftest  # everything at once in a real window
 
 # Release bundle, universal DMG, and signed GitHub Release
 ./scripts/build-app.sh
 ./scripts/make-dmg.sh
-./scripts/release.sh 0.2.4 --notes "What changed"
+./scripts/release.sh 0.2.9 --notes "What changed"
 ```
 
 </details>
